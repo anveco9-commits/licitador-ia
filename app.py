@@ -24,3 +24,13 @@ if archivo_pdf is not None:
     st.write(f"Tamaño: {round(archivo_pdf.size / 1024,2)} KB")
 
     st.write(f"Tipo: {archivo_pdf.type}")
+
+st.write(f"Tipo: {archivo_pdf.type}")
+st.write("### Vista previa del PDF")
+
+st.download_button(
+    label="Descargar PDF",
+    data=archivo_pdf,
+    file_name=archivo_pdf.name,
+    mime="application/pdf"
+)

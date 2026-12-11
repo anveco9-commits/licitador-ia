@@ -16,7 +16,9 @@ st.set_page_config(
 
 st.title("📄 LICITADOR IA")
 
-st.write("Sistema de gestión y lectura de bases de licitaciones públicas")
+st.write(
+    "Sistema de lectura de bases de licitaciones públicas"
+)
 
 # ==========================================
 # VERIFICACIÓN DEL MOTOR OCR
@@ -26,18 +28,19 @@ st.subheader("Estado del motor OCR")
 
 try:
     version = pytesseract.get_tesseract_version()
-
     idiomas = pytesseract.get_languages(config="")
 
-    st.success(f"Tesseract OCR instalado correctamente. Versión: {version}")
+    st.success(
+        f"Tesseract OCR instalado correctamente. Versión: {version}"
+    )
 
     if "spa" in idiomas:
         st.success("Idioma español disponible")
     else:
-        st.warning("El idioma español no está disponible")
+        st.warning("Idioma español no disponible")
 
 except Exception as e:
-    st.error(f"No se pudo verificar Tesseract OCR: {e}")
+    st.error(f"Error al verificar OCR: {e}")
 
 # ==========================================
 # CARGA DEL PDF
@@ -54,92 +57,154 @@ if archivo_pdf is not None:
 
     st.success(f"Archivo cargado: {archivo_pdf.name}")
 
-    # ======================================
-    # INFORMACIÓN DEL ARCHIVO
-    # ======================================
-
     st.subheader("Información del archivo")
 
     st.write(f"Nombre: {archivo_pdf.name}")
-
     st.write(
         f"Tamaño: {round(archivo_pdf.size / 1024, 2)} KB"
     )
 
-    # ======================================
-    # DESCARGAR PDF
-    # ======================================
-
-    st.subheader("Descargar PDF")
-
     pdf_bytes = archivo_pdf.getvalue()
 
     st.download_button(
-        label="Descargar PDF",
+        label="Descargar PDF original",
         data=pdf_bytes,
         file_name=archivo_pdf.name,
         mime="application/pdf"
     )
 
     # ======================================
-    # EXTRAER TEXTO DEL PDF
+    # PROCESAMIENTO DEL PDF
     # ======================================
 
-    st.subheader("Texto extraído del PDF")
+    st.subheader("Lectura automática del PDF")
 
-    try:
+    if st.button("Analizar PDF"):
 
-        with fitz.open(
-            stream=pdf_bytes,
-            filetype="pdf"
-        ) as pdf:
+        texto_completo = ""
+        paginas_digitales = 0
+        paginas_escaneadas = 0
+        paginas_sin_resultado = 0
 
-            st.write(f"Número de páginas: {len(pdf)}")
+        try:
 
-            texto = ""
+            with st.spinner(
+                "Procesando documento. Espere..."
+            ):
 
-            paginas_sin_texto = 0
+                with fitz.open(
+                    stream=pdf_bytes,
+                    filetype="pdf"
+                ) as pdf:
 
-            for pagina in pdf:
+                    total_paginas = len(pdf)
 
-                contenido = pagina.get_text()
+                    progreso = st.progress(0)
 
-                if contenido.strip():
+                    for numero, pagina in enumerate(pdf):
 
-                    texto += contenido + "\n"
+                        texto_pagina = pagina.get_text(
+                            "text"
+                        )
 
-                else:
+                        # PDF CON TEXTO DIGITAL
+                        if texto_pagina.strip():
 
-                    paginas_sin_texto += 1
+                            texto_completo += (
+                                f"\n\n--- PÁGINA {numero + 1} ---\n"
+                                + texto_pagina
+                            )
+
+                            paginas_digitales += 1
+
+                        # PDF ESCANEADO
+                        else:
+
+                            pix = pagina.get_pixmap(
+                                matrix=fitz.Matrix(2, 2),
+                                alpha=False
+                            )
+
+                            imagen = Image.open(
+                                io.BytesIO(
+                                    pix.tobytes("png")
+                                )
+                            )
+
+                            texto_ocr = (
+                                pytesseract.image_to_string(
+                                    imagen,
+                                    lang="spa",
+                                    config="--psm 3"
+                                )
+                            )
+
+                            if texto_ocr.strip():
+
+                                texto_completo += (
+                                    f"\n\n--- PÁGINA {numero + 1} (OCR) ---\n"
+                                    + texto_ocr
+                                )
+
+                                paginas_escaneadas += 1
+
+                            else:
+
+                                paginas_sin_resultado += 1
+
+                        progreso.progress(
+                            (numero + 1) / total_paginas
+                        )
 
             # ==================================
             # RESULTADOS
             # ==================================
 
-            if texto.strip():
+            st.success(
+                "Procesamiento del PDF finalizado"
+            )
 
-                st.success(
-                    "Texto digital extraído correctamente"
-                )
+            st.write(
+                f"Total de páginas: {total_paginas}"
+            )
+
+            st.write(
+                f"Páginas digitales: {paginas_digitales}"
+            )
+
+            st.write(
+                f"Páginas leídas mediante OCR: {paginas_escaneadas}"
+            )
+
+            st.write(
+                f"Páginas sin texto detectado: {paginas_sin_resultado}"
+            )
+
+            if texto_completo.strip():
+
+                st.subheader("Texto extraído")
 
                 st.text_area(
-                    "Contenido detectado",
-                    value=texto[:5000],
-                    height=400
+                    "Contenido del documento",
+                    value=texto_completo[:10000],
+                    height=450
+                )
+
+                st.download_button(
+                    label="Descargar texto completo",
+                    data=texto_completo.encode("utf-8"),
+                    file_name="texto_extraido.txt",
+                    mime="text/plain"
                 )
 
             else:
 
                 st.warning(
-                    "Este PDF parece escaneado o no contiene texto seleccionable."
+                    "No se pudo extraer texto del documento."
                 )
 
-            if paginas_sin_texto > 0:
+        except Exception as e:
 
-                st.info(
-                    f"Páginas sin texto digital: {paginas_sin_texto}"
-                )
-
-    except Exception as e:
-
-        st.error(f"Error al procesar el PDF: {e}")
+            st.error(
+                f"Error durante el procesamiento: {e}"
+            )

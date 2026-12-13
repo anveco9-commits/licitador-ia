@@ -5,6 +5,13 @@ from PIL import Image
 import io
 
 # ==========================================
+# IMPORTACIÓN DE SUPABASE
+# ==========================================
+
+from supabase import create_client
+
+
+# ==========================================
 # CONFIGURACIÓN DE LA APLICACIÓN
 # ==========================================
 
@@ -20,6 +27,7 @@ st.write(
     "Sistema de lectura de bases de licitaciones públicas"
 )
 
+
 # ==========================================
 # VERIFICACIÓN DEL MOTOR OCR
 # ==========================================
@@ -28,19 +36,29 @@ st.subheader("Estado del motor OCR")
 
 try:
     version = pytesseract.get_tesseract_version()
-    idiomas = pytesseract.get_languages(config="")
+
+    idiomas = pytesseract.get_languages(
+        config=""
+    )
 
     st.success(
         f"Tesseract OCR instalado correctamente. Versión: {version}"
     )
 
     if "spa" in idiomas:
-        st.success("Idioma español disponible")
+        st.success(
+            "Idioma español disponible"
+        )
     else:
-        st.warning("Idioma español no disponible")
+        st.warning(
+            "Idioma español no disponible"
+        )
 
 except Exception as e:
-    st.error(f"Error al verificar OCR: {e}")
+    st.error(
+        f"Error al verificar OCR: {e}"
+    )
+
 
 # ==========================================
 # CARGA DEL PDF
@@ -53,13 +71,21 @@ archivo_pdf = st.file_uploader(
     type=["pdf"]
 )
 
+
 if archivo_pdf is not None:
 
-    st.success(f"Archivo cargado: {archivo_pdf.name}")
+    st.success(
+        f"Archivo cargado: {archivo_pdf.name}"
+    )
 
-    st.subheader("Información del archivo")
+    st.subheader(
+        "Información del archivo"
+    )
 
-    st.write(f"Nombre: {archivo_pdf.name}")
+    st.write(
+        f"Nombre: {archivo_pdf.name}"
+    )
+
     st.write(
         f"Tamaño: {round(archivo_pdf.size / 1024, 2)} KB"
     )
@@ -77,11 +103,14 @@ if archivo_pdf is not None:
     # PROCESAMIENTO DEL PDF
     # ======================================
 
-    st.subheader("Lectura automática del PDF")
+    st.subheader(
+        "Lectura automática del PDF"
+    )
 
     if st.button("Analizar PDF"):
 
         texto_completo = ""
+
         paginas_digitales = 0
         paginas_escaneadas = 0
         paginas_sin_resultado = 0
@@ -107,7 +136,10 @@ if archivo_pdf is not None:
                             "text"
                         )
 
+                        # ==========================
                         # PDF CON TEXTO DIGITAL
+                        # ==========================
+
                         if texto_pagina.strip():
 
                             texto_completo += (
@@ -117,7 +149,10 @@ if archivo_pdf is not None:
 
                             paginas_digitales += 1
 
+                        # ==========================
                         # PDF ESCANEADO
+                        # ==========================
+
                         else:
 
                             pix = pagina.get_pixmap(
@@ -142,69 +177,4 @@ if archivo_pdf is not None:
                             if texto_ocr.strip():
 
                                 texto_completo += (
-                                    f"\n\n--- PÁGINA {numero + 1} (OCR) ---\n"
-                                    + texto_ocr
-                                )
-
-                                paginas_escaneadas += 1
-
-                            else:
-
-                                paginas_sin_resultado += 1
-
-                        progreso.progress(
-                            (numero + 1) / total_paginas
-                        )
-
-            # ==================================
-            # RESULTADOS
-            # ==================================
-
-            st.success(
-                "Procesamiento del PDF finalizado"
-            )
-
-            st.write(
-                f"Total de páginas: {total_paginas}"
-            )
-
-            st.write(
-                f"Páginas digitales: {paginas_digitales}"
-            )
-
-            st.write(
-                f"Páginas leídas mediante OCR: {paginas_escaneadas}"
-            )
-
-            st.write(
-                f"Páginas sin texto detectado: {paginas_sin_resultado}"
-            )
-
-            if texto_completo.strip():
-
-                st.subheader("Texto extraído")
-
-                st.text_area(
-                    "Contenido del documento",
-                    value=texto_completo[:10000],
-                    height=450
-                )
-
-                st.download_button(
-                    label="Descargar texto completo",
-                    data=texto_completo.encode("utf-8"),
-                    file_name="texto_extraido.txt",
-                    mime="text/plain"
-                )
-
-            else:
-
-                st.warning(
-                    "No se pudo extraer texto del documento."
-                )
-
-        except Exception as e:
-
-            st.error(
-                f"Error durante el procesamiento: {e}"
-            )
+                    

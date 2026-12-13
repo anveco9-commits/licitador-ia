@@ -3,11 +3,7 @@ import fitz
 import pytesseract
 from PIL import Image
 import io
-
-# ==========================================
-# IMPORTACIÓN DE SUPABASE
-# ==========================================
-
+import hmac
 from supabase import create_client
 
 
@@ -21,10 +17,97 @@ st.set_page_config(
     layout="wide"
 )
 
+
+# ==========================================
+# SISTEMA DE AUTENTICACIÓN
+# ==========================================
+
+def verificar_acceso():
+
+    if "autenticado" not in st.session_state:
+        st.session_state.autenticado = False
+
+    if st.session_state.autenticado:
+        return True
+
+    st.title("🔐 LICITADOR IA")
+    st.subheader("Acceso al sistema")
+
+    st.write(
+        "Ingrese su contraseña para acceder a la aplicación."
+    )
+
+    with st.form("formulario_acceso"):
+
+        password = st.text_input(
+            "Contraseña",
+            type="password"
+        )
+
+        ingresar = st.form_submit_button(
+            "Ingresar"
+        )
+
+    if ingresar:
+
+        try:
+            password_correcta = st.secrets["APP_PASSWORD"]
+
+            if not password_correcta:
+                st.error(
+                    "La contraseña no está configurada."
+                )
+
+            elif hmac.compare_digest(
+                password,
+                password_correcta
+            ):
+
+                st.session_state.autenticado = True
+                st.rerun()
+
+            else:
+
+                st.error(
+                    "Contraseña incorrecta."
+                )
+
+        except KeyError:
+
+            st.error(
+                "No se encontró APP_PASSWORD en Secrets."
+            )
+
+    return False
+
+
+if not verificar_acceso():
+    st.stop()
+
+
+# ==========================================
+# CERRAR SESIÓN
+# ==========================================
+
+with st.sidebar:
+
+    st.success("Sesión iniciada")
+
+    if st.button("Cerrar sesión"):
+
+        st.session_state.autenticado = False
+        st.rerun()
+
+
+# ==========================================
+# PANTALLA PRINCIPAL
+# ==========================================
+
 st.title("📄 LICITADOR IA")
 
 st.write(
-    "Sistema de lectura de bases de licitaciones públicas"
+    "Sistema de lectura y análisis de bases "
+    "de licitaciones públicas"
 )
 
 
@@ -35,6 +118,7 @@ st.write(
 st.subheader("Estado del motor OCR")
 
 try:
+
     version = pytesseract.get_tesseract_version()
 
     idiomas = pytesseract.get_languages(
@@ -42,19 +126,24 @@ try:
     )
 
     st.success(
-        f"Tesseract OCR instalado correctamente. Versión: {version}"
+        f"Tesseract OCR instalado correctamente. "
+        f"Versión: {version}"
     )
 
     if "spa" in idiomas:
+
         st.success(
             "Idioma español disponible"
         )
+
     else:
+
         st.warning(
             "Idioma español no disponible"
         )
 
 except Exception as e:
+
     st.error(
         f"Error al verificar OCR: {e}"
     )
@@ -78,9 +167,7 @@ if archivo_pdf is not None:
         f"Archivo cargado: {archivo_pdf.name}"
     )
 
-    st.subheader(
-        "Información del archivo"
-    )
+    st.subheader("Información del archivo")
 
     st.write(
         f"Nombre: {archivo_pdf.name}"
@@ -103,9 +190,7 @@ if archivo_pdf is not None:
     # PROCESAMIENTO DEL PDF
     # ======================================
 
-    st.subheader(
-        "Lectura automática del PDF"
-    )
+    st.subheader("Lectura automática del PDF")
 
     if st.button("Analizar PDF"):
 
@@ -136,10 +221,7 @@ if archivo_pdf is not None:
                             "text"
                         )
 
-                        # ==========================
-                        # PDF CON TEXTO DIGITAL
-                        # ==========================
-
+                        # PDF DIGITAL
                         if texto_pagina.strip():
 
                             texto_completo += (
@@ -149,10 +231,7 @@ if archivo_pdf is not None:
 
                             paginas_digitales += 1
 
-                        # ==========================
                         # PDF ESCANEADO
-                        # ==========================
-
                         else:
 
                             pix = pagina.get_pixmap(
@@ -208,18 +287,18 @@ if archivo_pdf is not None:
             )
 
             st.write(
-                f"Páginas leídas mediante OCR: {paginas_escaneadas}"
+                f"Páginas leídas mediante OCR: "
+                f"{paginas_escaneadas}"
             )
 
             st.write(
-                f"Páginas sin texto detectado: {paginas_sin_resultado}"
+                f"Páginas sin texto detectado: "
+                f"{paginas_sin_resultado}"
             )
 
             if texto_completo.strip():
 
-                st.subheader(
-                    "Texto extraído"
-                )
+                st.subheader("Texto extraído")
 
                 st.text_area(
                     "Contenido del documento",

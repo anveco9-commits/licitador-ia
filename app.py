@@ -177,4 +177,71 @@ if archivo_pdf is not None:
                             if texto_ocr.strip():
 
                                 texto_completo += (
-                    
+                                    f"\n\n--- PÁGINA {numero + 1} (OCR) ---\n"
+                                    + texto_ocr
+                                )
+
+                                paginas_escaneadas += 1
+
+                            else:
+
+                                paginas_sin_resultado += 1
+
+                        progreso.progress(
+                            (numero + 1) / total_paginas
+                        )
+
+            # ==================================
+            # RESULTADOS
+            # ==================================
+
+            st.success(
+                "Procesamiento del PDF finalizado"
+            )
+
+            st.write(
+                f"Total de páginas: {total_paginas}"
+            )
+
+            st.write(
+                f"Páginas digitales: {paginas_digitales}"
+            )
+
+            st.write(
+                f"Páginas leídas mediante OCR: {paginas_escaneadas}"
+            )
+
+            st.write(
+                f"Páginas sin texto detectado: {paginas_sin_resultado}"
+            )
+
+            if texto_completo.strip():
+
+                st.subheader(
+                    "Texto extraído"
+                )
+
+                st.text_area(
+                    "Contenido del documento",
+                    value=texto_completo[:10000],
+                    height=450
+                )
+
+                st.download_button(
+                    label="Descargar texto completo",
+                    data=texto_completo.encode("utf-8"),
+                    file_name="texto_extraido.txt",
+                    mime="text/plain"
+                )
+
+            else:
+
+                st.warning(
+                    "No se pudo extraer texto del documento."
+                )
+
+        except Exception as e:
+
+            st.error(
+                f"Error durante el procesamiento: {e}"
+            )

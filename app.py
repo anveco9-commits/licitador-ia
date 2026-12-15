@@ -36,7 +36,7 @@ def verificar_acceso():
     st.title("🔐 LICITADOR IA")
     st.subheader("Acceso al sistema")
 
-    with st.form("acceso"):
+    with st.form("formulario_acceso"):
 
         password = st.text_input(
             "Contraseña",
@@ -47,18 +47,12 @@ def verificar_acceso():
 
     if ingresar:
 
-        correcta = st.secrets.get(
-            "APP_PASSWORD", ""
-        )
+        correcta = st.secrets.get("APP_PASSWORD", "")
 
         if not correcta:
-            st.error("Contraseña no configurada.")
+            st.error("APP_PASSWORD no está configurada.")
 
-        elif hmac.compare_digest(
-            password,
-            correcta
-        ):
-
+        elif hmac.compare_digest(password, correcta):
             st.session_state.autenticado = True
             st.rerun()
 
@@ -72,6 +66,10 @@ if not verificar_acceso():
     st.stop()
 
 
+# ==================================================
+# CERRAR SESIÓN
+# ==================================================
+
 with st.sidebar:
 
     st.success("Sesión iniciada")
@@ -82,7 +80,7 @@ with st.sidebar:
 
 
 # ==================================================
-# SUPABASE
+# CONEXIÓN CON SUPABASE
 # ==================================================
 
 @st.cache_resource
@@ -100,7 +98,7 @@ def conectar_supabase():
 
 
 # ==================================================
-# FASE 3 - ANALIZADOR DE REQUISITOS
+# FASE 3: ESTRUCTURA DEL ANALIZADOR
 # ==================================================
 
 APARTADOS = [
@@ -138,7 +136,7 @@ SUBCATEGORIAS = {
 
 
 # ==================================================
-# NORMALIZACIÓN
+# NORMALIZACIÓN DEL TEXTO
 # ==================================================
 
 def normalizar(texto):
@@ -149,8 +147,9 @@ def normalizar(texto):
     )
 
     texto = "".join(
-        c for c in texto
-        if unicodedata.category(c) != "Mn"
+        caracter
+        for caracter in texto
+        if unicodedata.category(caracter) != "Mn"
     )
 
     texto = re.sub(r"\s+", " ", texto)
@@ -159,110 +158,109 @@ def normalizar(texto):
 
 
 # ==================================================
-# PATRONES DE ENCABEZADOS
+# ENCABEZADOS QUE DEBE IDENTIFICAR
 # ==================================================
 
 ENCABEZADOS = {
 
     "admision": [
-        r"documentos para la admision de (?:la |las )?ofertas?",
-        r"documentacion de presentacion obligatoria",
-        r"documentos para la admision"
+        "documentos para la admision de ofertas",
+        "documentos para la admision de la oferta",
+        "documentos para la admision de las ofertas"
     ],
 
     "acreditacion": [
-        r"documentos para acreditar los requisitos de calificacion",
-        r"documentos para acreditar requisitos de calificacion"
+        "documentos para acreditar los requisitos de calificacion",
+        "documentos para acreditar requisitos de calificacion"
     ],
 
     "facultativa": [
-        r"documentacion de presentacion facultativa",
-        r"documentos de presentacion facultativa"
+        "documentacion de presentacion facultativa",
+        "documentos de presentacion facultativa"
     ],
 
     "perfeccionamiento": [
-        r"requisitos para perfeccionar el contrato",
-        r"requisitos para el perfeccionamiento del contrato",
-        r"documentos para el perfeccionamiento del contrato"
+        "requisitos para perfeccionar el contrato",
+        "requisitos para el perfeccionamiento del contrato",
+        "documentos para el perfeccionamiento del contrato"
     ],
 
     "experiencia_postor": [
-        r"experiencia del postor en la especialidad"
+        "experiencia del postor en la especialidad"
     ],
 
     "experiencia_personal": [
-        r"experiencia del personal clave"
+        "experiencia del personal clave"
     ],
 
     "calificaciones_personal": [
-        r"calificaciones del personal clave",
-        r"calificacion del personal clave",
-        r"formacion academica del personal clave",
-        r"capacitacion del personal clave"
+        "calificaciones del personal clave",
+        "calificacion del personal clave",
+        "formacion academica del personal clave",
+        "capacitacion del personal clave"
     ],
 
     "equipamiento": [
-        r"equipamiento estrategico"
+        "equipamiento estrategico"
     ],
 
     "infraestructura": [
-        r"infraestructura estrategica"
+        "infraestructura estrategica"
     ],
 
     "consorcio": [
-        r"participacion en consorcio",
-        r"condiciones de los consorcios",
-        r"condiciones para la participacion en consorcio"
+        "participacion en consorcio",
+        "condiciones de los consorcios",
+        "condiciones para la participacion en consorcio"
     ],
 
     "factores": [
-        r"documentos para acreditar los factores de evaluacion",
-        r"factores de evaluacion"
+        "documentos para acreditar los factores de evaluacion",
+        "documentos para factores de evaluacion"
     ],
 
     "bonificaciones": [
-        r"bonificaciones",
-        r"bonificacion"
+        "documentos para bonificaciones",
+        "documentos para acreditar bonificaciones"
     ]
 }
 
 
 # ==================================================
-# IDENTIFICAR ENCABEZADOS
+# CLASIFICACIÓN DE ENCABEZADOS
 # ==================================================
 
 def detectar_encabezado(linea):
 
     texto = normalizar(linea)
 
-    texto = re.sub(
-        r"^[\d.()a-zA-Z\s-]+?(?=[a-z])",
-        "",
-        texto
-    ) if False else texto
-
     # Eliminar numeración inicial
     texto = re.sub(
-        r"^\s*(?:\d+(?:\.\d+)*\.?|[a-z]\.|[a-z]\))\s*",
+        r"^\s*\d+(?:\.\d+)*\.?\s*",
         "",
         texto
     )
+
+    texto = re.sub(
+        r"^[a-z](?:\.\d+)*[\.)]\s*",
+        "",
+        texto
+    )
+
+    texto = texto.strip(" :.-")
 
     for clave, patrones in ENCABEZADOS.items():
 
         for patron in patrones:
 
-            if re.fullmatch(
-                patron + r"\s*:?",
-                texto
-            ):
+            if texto == patron:
                 return clave
 
     return None
 
 
 # ==================================================
-# CONVERTIR TEXTO EN LÍNEAS CON PÁGINAS
+# OBTENER LÍNEAS Y PÁGINAS
 # ==================================================
 
 def obtener_lineas(texto):
@@ -296,7 +294,7 @@ def obtener_lineas(texto):
 
 
 # ==================================================
-# LOCALIZAR SECCIONES
+# LOCALIZAR ENCABEZADOS
 # ==================================================
 
 def localizar_secciones(lineas):
@@ -321,7 +319,144 @@ def localizar_secciones(lineas):
 
 
 # ==================================================
-# IDENTIFICAR REQUISITOS
+# MAPEO DE REQUISITOS
+# ==================================================
+
+MAPA_REQUISITOS = {
+
+    "admision": (
+        APARTADOS[0],
+        "Documentos y anexos"
+    ),
+
+    "experiencia_postor": (
+        APARTADOS[1],
+        "Experiencia del postor en la especialidad"
+    ),
+
+    "experiencia_personal": (
+        APARTADOS[1],
+        "Experiencia del personal clave"
+    ),
+
+    "calificaciones_personal": (
+        APARTADOS[1],
+        "Calificaciones del personal clave"
+    ),
+
+    "equipamiento": (
+        APARTADOS[1],
+        "Equipamiento estratégico"
+    ),
+
+    "infraestructura": (
+        APARTADOS[1],
+        "Infraestructura estratégica"
+    ),
+
+    "consorcio": (
+        APARTADOS[1],
+        "Participación en consorcio"
+    ),
+
+    "facultativa": (
+        APARTADOS[2],
+        "Documentos para factores de evaluación"
+    ),
+
+    "factores": (
+        APARTADOS[2],
+        "Documentos para factores de evaluación"
+    ),
+
+    "bonificaciones": (
+        APARTADOS[2],
+        "Documentos para bonificaciones"
+    ),
+
+    "perfeccionamiento": (
+        APARTADOS[3],
+        "Documentos para perfeccionar el contrato"
+    )
+}
+
+
+# ==================================================
+# DETECTAR CONDICIONES
+# ==================================================
+
+def detectar_condicion(texto, apartado):
+
+    contenido = normalizar(texto)
+
+    if apartado == APARTADOS[3]:
+        return "Posterior a la buena pro"
+
+    condiciones = [
+        "de ser el caso",
+        "cuando corresponda",
+        "en caso de",
+        "si corresponde"
+    ]
+
+    if any(
+        condicion in contenido
+        for condicion in condiciones
+    ):
+        return "Condicionado"
+
+    if apartado == APARTADOS[2]:
+        return "Facultativo"
+
+    return "Verificar obligatoriedad en las bases"
+
+
+# ==================================================
+# EXTRAER DATOS RELEVANTES
+# ==================================================
+
+def extraer_datos(texto):
+
+    datos = []
+
+    montos = re.findall(
+        r"S/\s*[\d.,]+",
+        texto,
+        flags=re.IGNORECASE
+    )
+
+    porcentajes = re.findall(
+        r"\b\d+(?:[.,]\d+)?\s*%",
+        texto
+    )
+
+    plazos = re.findall(
+        r"\b\d+\s*(?:\(\d+\)\s*)?"
+        r"(?:años|meses|días|horas)\b",
+        texto,
+        flags=re.IGNORECASE
+    )
+
+    for monto in dict.fromkeys(montos):
+        datos.append(
+            f"Monto mencionado: {monto}"
+        )
+
+    for porcentaje in dict.fromkeys(porcentajes):
+        datos.append(
+            f"Porcentaje mencionado: {porcentaje}"
+        )
+
+    for plazo in dict.fromkeys(plazos):
+        datos.append(
+            f"Plazo mencionado: {plazo}"
+        )
+
+    return datos
+
+
+# ==================================================
+# MOTOR PRINCIPAL DEL ANALIZADOR
 # ==================================================
 
 def identificar_requisitos(texto):
@@ -331,106 +466,26 @@ def identificar_requisitos(texto):
     secciones = localizar_secciones(lineas)
 
     resultados = []
-
-    # ------------------------------------------------
-    # IDENTIFICAR BLOQUES PRINCIPALES
-    # ------------------------------------------------
-
-    principales = {
-        "admision",
-        "acreditacion",
-        "facultativa",
-        "perfeccionamiento"
-    }
-
-    posiciones_principales = [
-        (i, s["clave"])
-        for i, s in enumerate(secciones)
-        if s["clave"] in principales
-    ]
-
-    # ------------------------------------------------
-    # MAPEO DE CATEGORÍAS
-    # ------------------------------------------------
-
-    mapa = {
-
-        "admision": (
-            APARTADOS[0],
-            "Documentos y anexos"
-        ),
-
-        "experiencia_postor": (
-            APARTADOS[1],
-            "Experiencia del postor en la especialidad"
-        ),
-
-        "experiencia_personal": (
-            APARTADOS[1],
-            "Experiencia del personal clave"
-        ),
-
-        "calificaciones_personal": (
-            APARTADOS[1],
-            "Calificaciones del personal clave"
-        ),
-
-        "equipamiento": (
-            APARTADOS[1],
-            "Equipamiento estratégico"
-        ),
-
-        "infraestructura": (
-            APARTADOS[1],
-            "Infraestructura estratégica"
-        ),
-
-        "consorcio": (
-            APARTADOS[1],
-            "Participación en consorcio"
-        ),
-
-        "factores": (
-            APARTADOS[2],
-            "Documentos para factores de evaluación"
-        ),
-
-        "bonificaciones": (
-            APARTADOS[2],
-            "Documentos para bonificaciones"
-        ),
-
-        "facultativa": (
-            APARTADOS[2],
-            "Documentos para factores de evaluación"
-        ),
-
-        "perfeccionamiento": (
-            APARTADOS[3],
-            "Documentos para perfeccionar el contrato"
-        )
-    }
-
-    # ------------------------------------------------
-    # EXTRAER BLOQUES
-    # ------------------------------------------------
+    vistos = set()
 
     for indice, seccion in enumerate(secciones):
 
         clave = seccion["clave"]
 
-        if clave not in mapa:
+        if clave not in MAPA_REQUISITOS:
             continue
 
         inicio = seccion["inicio"]
 
         if indice + 1 < len(secciones):
+
             fin = secciones[indice + 1]["inicio"]
+
         else:
+
             fin = len(lineas)
 
-        # Limitar extensión para evitar capturar
-        # capítulos enteros por encabezados ausentes.
+        # Evitar bloques excesivamente largos
         fin = min(fin, inicio + 180)
 
         bloque = lineas[inicio:fin]
@@ -438,18 +493,36 @@ def identificar_requisitos(texto):
         if not bloque:
             continue
 
-        apartado, subcategoria = mapa[clave]
-
-        # Evitar clasificar menciones del índice:
-        # se conserva la evidencia, pero el usuario
-        # deberá revisar si es un encabezado real.
         contenido = "\n".join(
-            item["texto"]
-            for item in bloque
+            elemento["texto"]
+            for elemento in bloque
         )
 
         if len(contenido.strip()) < 20:
             continue
+
+        apartado, subcategoria = MAPA_REQUISITOS[
+            clave
+        ]
+
+        pagina = seccion["pagina"]
+
+        condicion = detectar_condicion(
+            contenido,
+            apartado
+        )
+
+        identificador = (
+            apartado,
+            subcategoria,
+            pagina,
+            normalizar(contenido)
+        )
+
+        if identificador in vistos:
+            continue
+
+        vistos.add(identificador)
 
         resultados.append({
 
@@ -457,16 +530,18 @@ def identificar_requisitos(texto):
 
             "subcategoria": subcategoria,
 
-            "pagina": seccion["pagina"],
+            "pagina": pagina,
 
             "texto": contenido,
+
+            "condicion": condicion,
 
             "origen": clave
         })
 
-    # ------------------------------------------------
-    # IDENTIFICAR CONSORCIO EN ADMISIÓN
-    # ------------------------------------------------
+    # ======================================
+    # CONSORCIO EN DOCUMENTOS DE ADMISIÓN
+    # ======================================
 
     for resultado in list(resultados):
 
@@ -489,92 +564,31 @@ def identificar_requisitos(texto):
 
                 "texto": (
                     "Referencia a promesa de consorcio "
-                    "en documentos de admisión.\n\n"
+                    "en los documentos de admisión.\n\n"
                     + resultado["texto"]
                 ),
+
+                "condicion": "Condicionado",
 
                 "origen": "consorcio_admision"
             })
 
-    # ------------------------------------------------
-    # ELIMINAR DUPLICADOS EXACTOS
-    # ------------------------------------------------
-
-    unicos = []
-    vistos = set()
-
-    for resultado in resultados:
-
-        clave = (
-            resultado["apartado"],
-            resultado["subcategoria"],
-            resultado["pagina"],
-            normalizar(resultado["texto"])
-        )
-
-        if clave not in vistos:
-
-            vistos.add(clave)
-            unicos.append(resultado)
-
-    return unicos
+    return resultados
 
 
 # ==================================================
-# EXTRAER DATOS RELEVANTES
-# ==================================================
-
-def extraer_datos(texto):
-
-    datos = []
-
-    montos = re.findall(
-        r"S/\s*[\d.,]+",
-        texto,
-        re.IGNORECASE
-    )
-
-    porcentajes = re.findall(
-        r"\b\d+(?:[.,]\d+)?\s*%",
-        texto
-    )
-
-    plazos = re.findall(
-        r"\b\d+\s*(?:\(\d+\)\s*)?"
-        r"(?:años|meses|días|horas)\b",
-        texto,
-        re.IGNORECASE
-    )
-
-    for monto in dict.fromkeys(montos):
-        datos.append(
-            f"Monto mencionado: {monto}"
-        )
-
-    for porcentaje in dict.fromkeys(porcentajes):
-        datos.append(
-            f"Porcentaje mencionado: {porcentaje}"
-        )
-
-    for plazo in dict.fromkeys(plazos):
-        datos.append(
-            f"Plazo mencionado: {plazo}"
-        )
-
-    return datos
-
-
-# ==================================================
-# PRESENTACIÓN DE LOS CUATRO APARTADOS
+# PRESENTAR RESULTADOS
 # ==================================================
 
 def mostrar_analisis(resultados):
 
-    st.header("🔎 ANALIZADOR DE REQUISITOS")
+    st.header(
+        "🔎 ANALIZADOR DE REQUISITOS"
+    )
 
     st.caption(
-        "Resultados preliminares basados en "
-        "encabezados y fragmentos del documento."
+        "Análisis estructurado del contenido "
+        "de las ofertas y requisitos de calificación."
     )
 
     for numero, apartado in enumerate(
@@ -588,15 +602,11 @@ def mostrar_analisis(resultados):
             f"{numero}. {apartado.upper()}"
         )
 
-        subcategorias = SUBCATEGORIAS[
-            apartado
-        ]
+        subcategorias = SUBCATEGORIAS[tegoria in subcategorias:
 
-        for subcategoria in subcategorias:
-
-            # ----------------------------------
-            # SUBTÍTULOS DE CALIFICACIÓN
-            # ----------------------------------
+            # ==================================
+            # ORGANIZACIÓN INTERNA
+            # ==================================
 
             if apartado == APARTADOS[1]:
 
@@ -607,7 +617,9 @@ def mostrar_analisis(resultados):
                     st.markdown(
                         "### A. Experiencia del postor "
                         "en la especialidad"
-                    ) elif subcategoria == (
+                    )
+
+                elif subcategoria == (
                     "Experiencia del personal clave"
                 ):
 
@@ -661,40 +673,34 @@ def mostrar_analisis(resultados):
                     f"### {subcategoria}"
                 )
 
-            # ----------------------------------
+            # ==================================
             # FILTRAR RESULTADOS
-            # ----------------------------------
+            # ==================================
 
             encontrados = [
-
                 resultado
-
                 for resultado in resultados
-
                 if (
                     resultado["apartado"] == apartado
                     and resultado["subcategoria"] == subcategoria
                 )
-
             ]
 
             if not encontrados:
 
                 st.info(
-                    "No identificado en el documento "
-                    "con las reglas actuales."
+                    "No identificado con las reglas actuales."
                 )
 
                 continue
 
             st.write(
-                f"Fragmentos encontrados: "
-                f"{len(encontrados)}"
+                f"Fragmentos encontrados: {len(encontrados)}"
             )
 
-            # ----------------------------------
-            # MOSTRAR REQUISITOS
-            # ----------------------------------
+            # ==================================
+            # MOSTRAR FRAGMENTOS
+            # ==================================
 
             for indice, requisito in enumerate(
                 encontrados,
@@ -703,10 +709,11 @@ def mostrar_analisis(resultados):
 
                 pagina = requisito["pagina"]
 
-                if pagina is None:
-                    pagina_texto = "No identificada"
-                else:
-                    pagina_texto = str(pagina)
+                pagina_texto = (
+                    str(pagina)
+                    if pagina is not None
+                    else "No identificada"
+                )
 
                 with st.expander(
                     f"Requisito {indice} "
@@ -714,8 +721,12 @@ def mostrar_analisis(resultados):
                 ):
 
                     st.write(
-                        f"**Página del PDF:** "
-                        f"{pagina_texto}"
+                        f"**Página del PDF:** {pagina_texto}"
+                    )
+
+                    st.write(
+                        f"**Condición:** "
+                        f"{requisito['condicion']}"
                     )
 
                     st.markdown(
@@ -723,11 +734,11 @@ def mostrar_analisis(resultados):
                     )
 
                     st.text_area(
-                        "Contenido",
+                        "Contenido del requisito",
                         value=requisito["texto"],
                         height=260,
                         key=(
-                            f"texto_{numero}_"
+                            f"requisito_{numero}_"
                             f"{subcategoria}_{indice}"
                         )
                     )
@@ -749,9 +760,8 @@ def mostrar_analisis(resultados):
         "Los resultados son preliminares. "
         "La ausencia de coincidencias no significa "
         "que el requisito no exista. "
-        "Verifique las exigencias y su carácter "
-        "obligatorio, facultativo o condicionado "
-        "contra las bases originales."
+        "Verifique los resultados contra las "
+        "bases originales."
     )
 
 
@@ -768,7 +778,7 @@ st.write(
 
 
 # ==================================================
-# VERIFICACIÓN OCR
+# VERIFICACIÓN DEL OCR
 # ==================================================
 
 st.subheader("Estado del motor OCR")
@@ -1020,7 +1030,7 @@ if archivo_pdf is not None:
         )
 
         # ==================================
-        # FASE 3: ANALIZADOR
+        # FASE 3: ANALIZADOR DE REQUISITOS
         # ==================================
 
         st.divider()
@@ -1098,17 +1108,11 @@ if archivo_pdf is not None:
                     supabase = conectar_supabase()
 
                     datos = {
-
                         "nombre_licitacion": nombre.strip(),
-
                         "entidad": entidad.strip(),
-
                         "codigo_proceso": codigo.strip(),
-
                         "nombre_archivo": archivo_pdf.name,
-
                         "texto_extraido": texto,
-
                         "estado": "Pendiente"
                     }
 

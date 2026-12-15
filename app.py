@@ -4,6 +4,9 @@ import pytesseract
 from PIL import Image
 import io
 import hmac
+import hashlib
+import re
+import unicodedata
 from supabase import create_client
 
 
@@ -83,16 +86,7 @@ with st.sidebar:
 
     if st.button("Cerrar sesión"):
 
-        st.session_state.autenticado = False
-
-        st.session_state.pop(
-            "texto_extraido", None
-        )
-
-        st.session_state.pop(
-            "archivo_procesado", None
-        )
-
+        st.session_state.clear()
         st.rerun()
 
 
@@ -104,15 +98,242 @@ with st.sidebar:
 def conectar_supabase():
 
     url = st.secrets["SUPABASE_URL"]
-
     clave = st.secrets["SUPABASE_SECRET_KEY"]
 
     if not url or not clave:
+
         raise ValueError(
             "Faltan credenciales de Supabase."
         )
 
     return create_client(url, clave)
+
+
+# ==========================================
+# MOTOR ANALIZADOR DE REQUISITOS
+# ==========================================
+
+CATEGORIAS = {
+
+    "Requisitos legales": [
+        "representante legal",
+        "vigencia de poder",
+        "registro unico de contribuyentes",
+        "ruc",
+        "habilitacion",
+        "inscripcion en el rnp",
+        "registro nacional de proveedores",
+        "impedimento para contratar"
+    ],
+
+    "Experiencia del postor": [
+        "experiencia del postor",
+        "experiencia en la especialidad",
+        "servicios similares",
+        "prestaciones similares",
+        "monto facturado",
+        "facturacion acumulada",
+        "contratos ejecutados"
+    ],
+
+    "Personal clave": [
+        "personal clave",
+        "personal profesional",
+        "residente",
+        "supervisor",
+        "jefe de servicio",
+        "formacion academica",
+        "colegiatura",
+        "experiencia del personal"
+    ],
+
+    "Equipamiento estratégico": [
+        "equipamiento estrategico",
+        "maquinaria",
+        "equipos minimos",
+        "vehiculos",
+        "camioneta",
+        "volquete",
+        "motoniveladora",
+        "rodillo",
+        "disponibilidad de equipos"
+    ],
+
+    "Requisitos económicos": [
+        "garantia de fiel cumplimiento",
+        "garantia",
+        "oferta economica",
+        "precio de la oferta",
+        "valor estimado",
+        "monto ofertado",
+        "forma de pago",
+        "adelanto"
+    ],
+
+    "Documentación obligatoria": [
+        "documentos para la admision",
+        "documentacion obligatoria",
+        "documentos obligatorios",
+        "declaracion jurada",
+        "anexo",
+        "documentos de presentacion",
+        "requisitos de calificacion",
+        "documentos para acreditar"
+    ]
+}
+
+
+def normalizar_texto(texto):
+
+    texto = unicodedata.normalize(
+        "NFD",
+        texto.lower()
+    )
+
+    texto = "".join(
+        caracter
+        for caracter in texto
+        if unicodedata.category(caracter) != "Mn"
+    )
+
+    return texto
+
+
+def identificar_requisitos(texto):
+
+    resultados = []
+    encontrados = set()
+
+    # Separar el documento por páginas
+    patron_paginas = re.compile(
+        r"--- PÁGINA (\d+)(?: \(OCR\))? ---"
+    )
+
+    partes = patron_paginas.split(texto)
+
+    # Señales de obligación
+    indicadores = [
+        "debera",
+        "deben",
+        "debe",
+        "obligatorio",
+        "obligatoria",
+        "se requiere",
+        "se exige",
+        "acreditar",
+        "presentar",
+        "contar con",
+        "minimo",
+        "requisito",
+        "se admitira",
+        "el postor"
+    ]
+
+    for indice in range(1, len(partes), 2):
+
+        pagina = int(partes[indice])
+
+        contenido = partes[indice + 1]
+
+        # Dividir en bloques conservando contexto
+        bloques = re.split(
+            r"\n\s*\n",
+            contenido
+        )
+
+        for bloque in bloques:
+
+            bloque = bloque.strip()
+
+            if not bloque:
+                continue
+
+            # Evitar bloques excesivamente grandes
+            fragmentos = re.split(
+                r"(?<=[.;])\s+|\n",
+                bloque
+            )
+
+            for fragmento in fragmentos:
+
+                fragmento = fragmento.strip()
+
+                if len(fragmento) < 15:
+                    continue
+
+                texto_normalizado = normalizar_texto(
+                    fragmento
+                )
+
+                # Identificar posibles categorías
+                categorias_detectadas = []
+
+                for categoria, palabras in CATEGORIAS.items():
+
+                    for palabra in palabras:
+
+                        patron = (
+                            r"(?<!\w)"
+                            + re.escape(palabra)
+                            + r"(?!\w)"
+                        )
+
+                        if re.search(
+                            patron,
+                            texto_normalizado
+                        ):
+
+                            categorias_detectadas.append(
+                                categoria
+                            )
+                            break
+
+                if not categorias_detectadas:
+                    continue
+
+                # Evaluar si contiene una exigencia
+                es_obligatorio = any(
+                    re.search(
+                        r"(?<!\w)"
+                        + re.escape(indicador)
+                        + r"(?!\w)",
+                        texto_normalizado
+                    )
+                    for indicador in indicadores
+                )
+
+                estado = (
+                    "Posible exigencia"
+                    if es_obligatorio
+                    else "Mención relacionada"
+                )
+
+                for categoria in categorias_detectadas:
+
+                    clave = (
+                        pagina,
+                        categoria,
+                        texto_normalizado
+                    )
+
+                    if clave in encontrados:
+                        continue
+
+                    encontrados.add(clave)
+
+                    resultados.append({
+
+                        "categoria": categoria,
+
+                        "pagina": pagina,
+
+                        "descripcion": fragmento,
+
+                        "estado": estado
+
+                    })
+
+    return resultados
 
 
 # ==========================================
@@ -122,7 +343,7 @@ def conectar_supabase():
 st.title("📄 LICITADOR IA")
 
 st.write(
-    "Sistema de lectura y almacenamiento "
+    "Sistema de lectura y análisis "
     "de bases de licitaciones públicas"
 )
 
@@ -197,253 +418,4 @@ if archivo_pdf is not None:
     # IDENTIFICACIÓN DEL DOCUMENTO
     # ======================================
 
-    import hashlib
-
-    identificador = hashlib.sha256(
-        pdf_bytes
-    ).hexdigest()
-
-    if st.session_state.get(
-        "archivo_procesado"
-    ) != identificador:
-
-        st.session_state.pop(
-            "texto_extraido", None
-        )
-
-        st.session_state.archivo_procesado = (
-            identificador
-        )
-
-    # ======================================
-    # ANÁLISIS DEL PDF
-    # ======================================
-
-    st.subheader("Lectura automática del PDF")
-
-    if st.button("Analizar PDF"):
-
-        texto_completo = ""
-
-        paginas_digitales = 0
-        paginas_escaneadas = 0
-        paginas_sin_resultado = 0
-
-        st.session_state.pop(
-            "texto_extraido", None
-        )
-
-        try:
-
-            with st.spinner(
-                "Procesando documento..."
-            ):
-
-                with fitz.open(
-                    stream=pdf_bytes,
-                    filetype="pdf"
-                ) as pdf:
-
-                    total_paginas = len(pdf)
-
-                    if total_paginas == 0:
-                        raise ValueError(
-                            "El PDF no contiene páginas."
-                        )
-
-                    progreso = st.progress(0)
-
-                    for numero, pagina in enumerate(pdf):
-
-                        texto_pagina = pagina.get_text(
-                            "text"
-                        )
-
-                        if texto_pagina.strip():
-
-                            texto_completo += (
-                                f"\n\n--- PÁGINA {numero + 1} ---\n"
-                                + texto_pagina
-                            )
-
-                            paginas_digitales += 1
-
-                        else:
-
-                            pix = pagina.get_pixmap(
-                                matrix=fitz.Matrix(2, 2),
-                                alpha=False
-                            )
-
-                            imagen = Image.open(
-                                io.BytesIO(
-                                    pix.tobytes("png")
-                                )
-                            )
-
-                            texto_ocr = (
-                                pytesseract.image_to_string(
-                                    imagen,
-                                    lang="spa",
-                                    config="--psm 3"
-                                )
-                            )
-
-                            if texto_ocr.strip():
-
-                                texto_completo += (
-                                    f"\n\n--- PÁGINA {numero + 1} (OCR) ---\n"
-                                    + texto_ocr
-                                )
-
-                                paginas_escaneadas += 1
-
-                            else:
-
-                                paginas_sin_resultado += 1
-
-                        progreso.progress(
-                            (numero + 1) / total_paginas
-                        )
-
-            st.success(
-                "Procesamiento del PDF finalizado"
-            )
-
-            st.write(
-                f"Total de páginas: {total_paginas}"
-            )
-
-            st.write(
-                f"Páginas digitales: {paginas_digitales}"
-            )
-
-            st.write(
-                f"Páginas OCR: {paginas_escaneadas}"
-            )
-
-            st.write(
-                f"Páginas sin texto: {paginas_sin_resultado}"
-            )
-
-            if texto_completo.strip():
-
-                st.session_state.texto_extraido = (
-                    texto_completo
-                )
-
-            else:
-
-                st.warning(
-                    "No se pudo extraer texto."
-                )
-
-        except Exception as e:
-
-            st.error(
-                f"Error al procesar PDF: {e}"
-            )
-
-    # ======================================
-    # RESULTADOS Y GUARDADO
-    # ======================================
-
-    if st.session_state.get("texto_extraido"):
-
-        texto = st.session_state.texto_extraido
-
-        st.subheader("Texto extraído")
-
-        st.text_area(
-            "Contenido del documento",
-            value=texto[:10000],
-            height=450
-        )
-
-        st.download_button(
-            "Descargar texto completo",
-            data=texto.encode("utf-8"),
-            file_name="texto_extraido.txt",
-            mime="text/plain"
-        )
-
-        # ==================================
-        # REGISTRO DE LICITACIÓN
-        # ==================================
-
-        st.subheader(
-            "Guardar licitación en Supabase"
-        )
-
-        with st.form("formulario_licitacion"):
-
-            nombre = st.text_input(
-                "Nombre de la licitación"
-            )
-
-            entidad = st.text_input(
-                "Entidad contratante"
-            )
-
-            codigo = st.text_input(
-                "Código del procedimiento"
-            )
-
-            guardar = st.form_submit_button(
-                "Guardar licitación"
-            )
-
-        if guardar:
-
-            if not nombre.strip():
-
-                st.warning(
-                    "Ingrese el nombre de la licitación."
-                )
-
-            else:
-
-                try:
-
-                    supabase = conectar_supabase()
-
-                    datos = {
-                        "nombre_licitacion": nombre.strip(),
-                        "entidad": entidad.strip(),
-                        "codigo_proceso": codigo.strip(),
-                        "nombre_archivo": archivo_pdf.name,
-                        "texto_extraido": texto,
-                        "estado": "Pendiente"
-                    }
-
-                    respuesta = (
-                        supabase.table("licitaciones")
-                        .insert(datos)
-                        .execute()
-                    )
-
-                    if respuesta.data:
-
-                        st.success(
-                            "Licitación guardada "
-                            "correctamente en Supabase."
-                        )
-
-                        st.write(
-                            f"ID registrado: "
-                            f"{respuesta.data[0]['id']}"
-                        )
-
-                    else:
-
-                        st.warning(
-                            "No se confirmó el registro."
-                        )
-
-                except Exception as e:
-
-                    st.error(
-                        "No se pudo guardar la licitación. "
-                        "Revise la conexión y los permisos "
-                        "de Supabase."
-                    )
+    

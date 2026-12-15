@@ -26,7 +26,6 @@ st.set_page_config(
 # ==========================================
 
 def verificar_acceso():
-
     if "autenticado" not in st.session_state:
         st.session_state.autenticado = False
 
@@ -37,36 +36,28 @@ def verificar_acceso():
     st.subheader("Acceso al sistema")
 
     with st.form("formulario_acceso"):
-
         password = st.text_input(
             "Contraseña",
             type="password"
         )
-
         ingresar = st.form_submit_button("Ingresar")
 
     if ingresar:
-
         password_correcta = st.secrets.get(
             "APP_PASSWORD", ""
         )
 
         if not password_correcta:
-
-            st.error(
-                "APP_PASSWORD no está configurada."
-            )
+            st.error("APP_PASSWORD no está configurada.")
 
         elif hmac.compare_digest(
             password,
             password_correcta
         ):
-
             st.session_state.autenticado = True
             st.rerun()
 
         else:
-
             st.error("Contraseña incorrecta.")
 
     return False
@@ -81,11 +72,9 @@ if not verificar_acceso():
 # ==========================================
 
 with st.sidebar:
-
     st.success("Sesión iniciada")
 
     if st.button("Cerrar sesión"):
-
         st.session_state.clear()
         st.rerun()
 
@@ -96,12 +85,10 @@ with st.sidebar:
 
 @st.cache_resource
 def conectar_supabase():
-
     url = st.secrets["SUPABASE_URL"]
     clave = st.secrets["SUPABASE_SECRET_KEY"]
 
     if not url or not clave:
-
         raise ValueError(
             "Faltan credenciales de Supabase."
         )
@@ -114,7 +101,6 @@ def conectar_supabase():
 # ==========================================
 
 CATEGORIAS = {
-
     "Requisitos legales": [
         "representante legal",
         "vigencia de poder",
@@ -184,34 +170,28 @@ CATEGORIAS = {
 
 
 def normalizar_texto(texto):
-
     texto = unicodedata.normalize(
         "NFD",
         texto.lower()
     )
 
-    texto = "".join(
+    return "".join(
         caracter
         for caracter in texto
         if unicodedata.category(caracter) != "Mn"
     )
 
-    return texto
-
 
 def identificar_requisitos(texto):
-
     resultados = []
     encontrados = set()
 
-    # Separar el documento por páginas
     patron_paginas = re.compile(
         r"--- PÁGINA (\d+)(?: \(OCR\))? ---"
     )
 
     partes = patron_paginas.split(texto)
 
-    # Señales de obligación
     indicadores = [
         "debera",
         "deben",
@@ -230,32 +210,26 @@ def identificar_requisitos(texto):
     ]
 
     for indice in range(1, len(partes), 2):
-
         pagina = int(partes[indice])
-
         contenido = partes[indice + 1]
 
-        # Dividir en bloques conservando contexto
         bloques = re.split(
             r"\n\s*\n",
             contenido
         )
 
         for bloque in bloques:
-
             bloque = bloque.strip()
 
             if not bloque:
                 continue
 
-            # Evitar bloques excesivamente grandes
             fragmentos = re.split(
                 r"(?<=[.;])\s+|\n",
                 bloque
             )
 
             for fragmento in fragmentos:
-
                 fragmento = fragmento.strip()
 
                 if len(fragmento) < 15:
@@ -265,13 +239,10 @@ def identificar_requisitos(texto):
                     fragmento
                 )
 
-                # Identificar posibles categorías
                 categorias_detectadas = []
 
                 for categoria, palabras in CATEGORIAS.items():
-
                     for palabra in palabras:
-
                         patron = (
                             r"(?<!\w)"
                             + re.escape(palabra)
@@ -282,7 +253,6 @@ def identificar_requisitos(texto):
                             patron,
                             texto_normalizado
                         ):
-
                             categorias_detectadas.append(
                                 categoria
                             )
@@ -291,7 +261,6 @@ def identificar_requisitos(texto):
                 if not categorias_detectadas:
                     continue
 
-                # Evaluar si contiene una exigencia
                 es_obligatorio = any(
                     re.search(
                         r"(?<!\w)"
@@ -309,7 +278,6 @@ def identificar_requisitos(texto):
                 )
 
                 for categoria in categorias_detectadas:
-
                     clave = (
                         pagina,
                         categoria,
@@ -322,15 +290,10 @@ def identificar_requisitos(texto):
                     encontrados.add(clave)
 
                     resultados.append({
-
                         "categoria": categoria,
-
                         "pagina": pagina,
-
                         "descripcion": fragmento,
-
                         "estado": estado
-
                     })
 
     return resultados
@@ -355,32 +318,20 @@ st.write(
 st.subheader("Estado del motor OCR")
 
 try:
-
     version = pytesseract.get_tesseract_version()
-
-    idiomas = pytesseract.get_languages(
-        config=""
-    )
+    idiomas = pytesseract.get_languages(config="")
 
     st.success(
         f"Tesseract OCR instalado. Versión: {version}"
     )
 
     if "spa" in idiomas:
-
         st.success("Idioma español disponible")
-
     else:
-
-        st.warning(
-            "Idioma español no disponible"
-        )
+        st.warning("Idioma español no disponible")
 
 except Exception as e:
-
-    st.error(
-        f"Error al verificar OCR: {e}"
-    )
+    st.error(f"Error al verificar OCR: {e}")
 
 
 # ==========================================
@@ -396,7 +347,6 @@ archivo_pdf = st.file_uploader(
 
 
 if archivo_pdf is not None:
-
     pdf_bytes = archivo_pdf.getvalue()
 
     st.success(
@@ -418,4 +368,347 @@ if archivo_pdf is not None:
     # IDENTIFICACIÓN DEL DOCUMENTO
     # ======================================
 
-    
+    identificador = hashlib.sha256(
+        pdf_bytes
+    ).hexdigest()
+
+    if st.session_state.get(
+        "archivo_procesado"
+    ) != identificador:
+        st.session_state.pop(
+            "texto_extraido", None
+        )
+        st.session_state.pop(
+            "requisitos_detectados", None
+        )
+        st.session_state.archivo_procesado = identificador
+
+    # ======================================
+    # LECTURA DEL PDF
+    # ======================================
+
+    st.subheader("Lectura automática del PDF")
+
+    if st.button("Analizar PDF"):
+        texto_completo = ""
+        paginas_digitales = 0
+        paginas_escaneadas = 0
+        paginas_sin_resultado = 0
+
+        st.session_state.pop(
+            "texto_extraido", None
+        )
+        st.session_state.pop(
+            "requisitos_detectados", None
+        )
+
+        try:
+            with st.spinner("Procesando documento..."):
+                with fitz.open(
+                    stream=pdf_bytes,
+                    filetype="pdf"
+                ) as pdf:
+
+                    total_paginas = len(pdf)
+
+                    if total_paginas == 0:
+                        raise ValueError(
+                            "El PDF no contiene páginas."
+                        )
+
+                    progreso = st.progress(0)
+
+                    for numero, pagina in enumerate(pdf):
+                        texto_pagina = pagina.get_text(
+                            "text"
+                        )
+
+                        if texto_pagina.strip():
+                            texto_completo += (
+                                f"\n\n--- PÁGINA {numero + 1} ---\n"
+                                + texto_pagina
+                            )
+                            paginas_digitales += 1
+
+                        else:
+                            pix = pagina.get_pixmap(
+                                matrix=fitz.Matrix(2, 2),
+                                alpha=False
+                            )
+
+                            imagen = Image.open(
+                                io.BytesIO(
+                                    pix.tobytes("png")
+                                )
+                            )
+
+                            texto_ocr = (
+                                pytesseract.image_to_string(
+                                    imagen,
+                                    lang="spa",
+                                    config="--psm 3"
+                                )
+                            )
+
+                            if texto_ocr.strip():
+                                texto_completo += (
+                                    f"\n\n--- PÁGINA {numero + 1} (OCR) ---\n"
+                                    + texto_ocr
+                                )
+                                paginas_escaneadas += 1
+                            else:
+                                paginas_sin_resultado += 1
+
+                        progreso.progress(
+                            (numero + 1) / total_paginas
+                        )
+
+            st.success(
+                "Procesamiento del PDF finalizado"
+            )
+
+            st.write(
+                f"Total de páginas: {total_paginas}"
+            )
+            st.write(
+                f"Páginas digitales: {paginas_digitales}"
+            )
+            st.write(
+                f"Páginas OCR: {paginas_escaneadas}"
+            )
+            st.write(
+                f"Páginas sin texto: {paginas_sin_resultado}"
+            )
+
+            if texto_completo.strip():
+                st.session_state.texto_extraido = (
+                    texto_completo
+                )
+            else:
+                st.warning(
+                    "No se pudo extraer texto."
+                )
+
+        except Exception as e:
+            st.error(
+                f"Error al procesar PDF: {e}"
+            )
+
+    # ======================================
+    # RESULTADOS DEL PDF
+    # ======================================
+
+    if st.session_state.get("texto_extraido"):
+        texto = st.session_state.texto_extraido
+
+        st.subheader("Texto extraído")
+
+        st.text_area(
+            "Contenido del documento",
+            value=texto[:10000],
+            height=450
+        )
+
+        st.download_button(
+            "Descargar texto completo",
+            data=texto.encode("utf-8"),
+            file_name="texto_extraido.txt",
+            mime="text/plain"
+        )
+
+        # ==================================
+        # FASE 3: ANALIZADOR DE REQUISITOS
+        # ==================================
+
+        st.divider()
+
+        st.header("🔎 ANALIZADOR DE REQUISITOS")
+
+        st.write(
+            "Identificación preliminar de requisitos "
+            "en las bases de licitación."
+        )
+
+        if st.button("Identificar requisitos"):
+            with st.spinner(
+                "Analizando requisitos..."
+            ):
+                requisitos = identificar_requisitos(
+                    texto
+                )
+                st.session_state.requisitos_detectados = (
+                    requisitos
+                )
+
+        if "requisitos_detectados" in st.session_state:
+            requisitos = (
+                st.session_state.requisitos_detectados
+            )
+
+            st.success(
+                f"Se encontraron {len(requisitos)} "
+                "coincidencias para revisión."
+            )
+
+            if requisitos:
+                categorias = sorted(
+                    set(
+                        requisito["categoria"]
+                        for requisito in requisitos
+                    )
+                )
+
+                categoria_elegida = st.selectbox(
+                    "Filtrar por categoría",
+                    ["Todas"] + categorias
+                )
+
+                estado_elegido = st.selectbox(
+                    "Filtrar por tipo de coincidencia",
+                    [
+                        "Todos",
+                        "Posible exigencia",
+                        "Mención relacionada"
+                    ]
+                )
+
+                filtrados = []
+
+                for requisito in requisitos:
+                    coincide_categoria = (
+                        categoria_elegida == "Todas"
+                        or requisito["categoria"]
+                        == categoria_elegida
+                    )
+
+                    coincide_estado = (
+                        estado_elegido == "Todos"
+                        or requisito["estado"]
+                        == estado_elegido
+                    )
+
+                    if coincide_categoria and coincide_estado:
+                        filtrados.append(requisito)
+
+                st.write(
+                    f"Coincidencias mostradas: "
+                    f"{len(filtrados)}"
+                )
+
+                for numero, requisito in enumerate(
+                    filtrados,
+                    start=1
+                ):
+                    with st.expander(
+                        f"{numero}. "
+                        f"{requisito['categoria']} "
+                        f"- Página {requisito['pagina']}"
+                    ):
+                        st.write(
+                            f"**Categoría:** "
+                            f"{requisito['categoria']}"
+                        )
+
+                        st.write(
+                            f"**Página del PDF:** "
+                            f"{requisito['pagina']}"
+                        )
+
+                        st.write(
+                            f"**Clasificación preliminar:** "
+                            f"{requisito['estado']}"
+                        )
+
+                        st.write(
+                            "**Fragmento encontrado:**"
+                        )
+
+                        st.write(
+                            requisito["descripcion"]
+                        )
+
+            else:
+                st.warning(
+                    "No se identificaron coincidencias "
+                    "con las reglas actuales."
+                )
+
+            st.info(
+                "Los resultados son preliminares. "
+                "Verifique cada requisito contra "
+                "las bases originales."
+            )
+
+        # ==================================
+        # GUARDADO EN SUPABASE
+        # ==================================
+
+        st.divider()
+
+        st.subheader(
+            "Guardar licitación en Supabase"
+        )
+
+        with st.form("formulario_licitacion"):
+            nombre = st.text_input(
+                "Nombre de la licitación"
+            )
+
+            entidad = st.text_input(
+                "Entidad contratante"
+            )
+
+            codigo = st.text_input(
+                "Código del procedimiento"
+            )
+
+            guardar = st.form_submit_button(
+                "Guardar licitación"
+            )
+
+        if guardar:
+            if not nombre.strip():
+                st.warning(
+                    "Ingrese el nombre de la licitación."
+                )
+
+            else:
+                try:
+                    supabase = conectar_supabase()
+
+                    datos = {
+                        "nombre_licitacion": nombre.strip(),
+                        "entidad": entidad.strip(),
+                        "codigo_proceso": codigo.strip(),
+                        "nombre_archivo": archivo_pdf.name,
+                        "texto_extraido": texto,
+                        "estado": "Pendiente"
+                    }
+
+                    respuesta = (
+                        supabase.table("licitaciones")
+                        .insert(datos)
+                        .execute()
+                    )
+
+                    if respuesta.data:
+                        st.success(
+                            "Licitación guardada "
+                            "correctamente en Supabase."
+                        )
+
+                        st.write(
+                            f"ID registrado: "
+                            f"{respuesta.data[0]['id']}"
+                        )
+                    else:
+                        st.warning(
+                            "No se confirmó el registro."
+                        )
+
+                except Exception:
+                    st.error(
+                        "No se pudo guardar la licitación. "
+                        "Revise la conexión y los permisos "
+                        "de Supabase."
+                    )

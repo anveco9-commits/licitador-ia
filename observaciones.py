@@ -67,3 +67,7 @@ def crear_observacion(
         "referencia_verificada": referencia_verificada,
         "estado": "Pendiente de revisión jurídica"
     }
+from fuentes_juridicas import (
+    FUENTES_JURIDICAS,
+    validar_referencia
+)

@@ -12,7 +12,7 @@ import unicodedata
 
 
 # ==================================================
-# CONFIGURACIÓN DE LICITADOR IA
+# CONFIGURACIÓN
 # ==================================================
 
 st.set_page_config(
@@ -23,185 +23,92 @@ st.set_page_config(
 
 
 # ==================================================
-# FUNCIONES DE NORMALIZACIÓN
+# AUTENTICACIÓN
 # ==================================================
 
-def normalizar(texto):
+def verificar_acceso():
 
-    texto = unicodedata.normalize(
-        "NFD",
-        texto.lower()
-    )
+    if st.session_state.get("autenticado", False):
+        return True
 
-    texto = "".join(
-        caracter
-        for caracter in texto
-        if unicodedata.category(caracter) != "Mn"
-    )
+    st.title("🔐 LICITADOR IA")
+    st.subheader("Acceso al sistema")
 
-    return re.sub(
-        r"\s+",
-        " ",
-        texto
-    ).strip()
+    with st.form("formulario_acceso"):
 
-
-def limpiar_pagina(texto):
-
-    lineas = []
-
-    for linea in texto.splitlines():
-
-        contenido = normalizar(linea)
-
-        if not contenido:
-            continue
-
-        lineas.append(linea.strip())
-
-    return "\n".join(lineas)
-
-
-def construir_lineas(paginas):
-
-    salida = []
-
-    for numero_pagina, texto in paginas:
-
-        for linea in limpiar_pagina(texto).splitlines():
-
-            salida.append({
-                "pagina": numero_pagina,
-                "texto": linea,
-                "normalizado": normalizar(linea)
-            })
-
-    return salida
-
-
-# ==================================================
-# BUSCAR ENCABEZADOS
-# ==================================================
-
-def buscar_encabezado(
-    lineas,
-    patron,
-    desde=0,
-    hasta=None
-):
-
-    if hasta is None:
-        hasta = len(lineas)
-
-    expresion = re.compile(patron)
-
-    for indice in range(desde, hasta):
-
-        texto = lineas[indice]["normalizado"]
-
-        if expresion.fullmatch(texto):
-            return indice
-
-    return None
-
-
-def obtener_segmento(lineas, inicio, fin):
-
-    if inicio is None or fin is None:
-        return []
-
-    if fin <= inicio:
-        return []
-
-    return lineas[inicio:fin]
-
-
-# ==================================================
-# CREAR RESULTADOS
-# ==================================================
-
-def crear_resultado(
-    apartado,
-    subcategoria,
-    lineas,
-    condicion="Según bases"
-):
-
-    if not lineas:
-        return None
-
-    texto = "\n".join(
-        elemento["texto"]
-        for elemento in lineas
-    ).strip()
-
-    if not texto:
-        return None
-
-    return {
-        "apartado": apartado,
-        "subcategoria": subcategoria,
-        "pagina_inicio": lineas[0]["pagina"],
-        "pagina_fin": lineas[-1]["pagina"],
-        "texto": texto,
-        "condicion": condicion
-    }
-
-
-# ==================================================
-# DIVIDIR DOCUMENTOS ENUMERADOS
-# ==================================================
-
-def dividir_literales(lineas):
-
-    posiciones = []
-
-    for indice, elemento in enumerate(lineas):
-
-        if re.match(
-            r"^[a-z]\)\s+",
-            elemento["normalizado"]
-        ):
-
-            posiciones.append(indice)
-
-    if not posiciones:
-        return [lineas] if lineas else []
-
-    resultados = []
-
-    for indice, inicio in enumerate(posiciones):
-
-        if indice + 1 < len(posiciones):
-
-            fin = posiciones[indice + 1]
-
-        else:
-
-            fin = len(lineas)
-
-        resultados.append(
-            lineas[inicio:fin]
+        password = st.text_input(
+            "Contraseña",
+            type="password"
         )
 
-    return resultados
+        ingresar = st.form_submit_button("Ingresar")
+
+    if ingresar:
+
+        correcta = st.secrets.get(
+            "APP_PASSWORD", ""
+        )
+
+        if correcta and hmac.compare_digest(
+            password, correcta
+        ):
+            st.session_state.autenticado = True
+            st.rerun()
+
+        else:
+            st.error(
+                "Contraseña incorrecta o no configurada."
+            )
+
+    return False
+
+
+if not verificar_acceso():
+    st.stop()
+
+
+with st.sidebar:
+
+    st.success("Sesión iniciada")
+
+    if st.button("Cerrar sesión"):
+        st.session_state.clear()
+        st.rerun()
 
 
 # ==================================================
-# ESTRUCTURA DEFINITIVA DE LOS CUATRO APARTADOS
+# CONEXIÓN CON SUPABASE
+# ==================================================
+
+@st.cache_resource
+def conectar_supabase():
+
+    url = st.secrets["SUPABASE_URL"]
+    clave = st.secrets["SUPABASE_SECRET_KEY"]
+
+    if not url or not clave:
+        raise ValueError(
+            "Faltan credenciales de Supabase."
+        )
+
+    return create_client(url, clave)
+
+
+# ==================================================
+# FASE 3 - ESTRUCTURA DEFINITIVA
 # ==================================================
 
 APARTADOS = [
 
     (
-        "Documentos para admisión de ofertas",
+        "DOCUMENTOS PARA ADMISIÓN DE OFERTAS",
         [
             "Documentos y anexos"
         ]
     ),
 
     (
-        "Documentos para acreditar los requisitos de calificación",
+        "DOCUMENTOS PARA ACREDITAR LOS REQUISITOS DE CALIFICACIÓN",
         [
             "Experiencia del postor en la especialidad",
             "Experiencia del personal clave",
@@ -213,7 +120,7 @@ APARTADOS = [
     ),
 
     (
-        "Documentación de presentación facultativa",
+        "DOCUMENTACIÓN DE PRESENTACIÓN FACULTATIVA",
         [
             "Documentos para factores de evaluación",
             "Documentos para bonificaciones"
@@ -221,7 +128,7 @@ APARTADOS = [
     ),
 
     (
-        "Perfeccionamiento del contrato",
+        "PERFECCIONAMIENTO DEL CONTRATO",
         [
             "Documentos posteriores a la buena pro"
         ]
@@ -231,7 +138,216 @@ APARTADOS = [
 
 
 # ==================================================
-# MOTOR PRINCIPAL DEL ANALIZADOR
+# NORMALIZACIÓN
+# ==================================================
+
+def normalizar(texto):
+
+    texto = unicodedata.normalize(
+        "NFD",
+        texto.lower()
+    )
+
+    texto = "".join(
+        c for c in texto
+        if unicodedata.category(c) != "Mn"
+    )
+
+    return re.sub(
+        r"\s+",
+        " ",
+        texto
+    ).strip()
+
+
+# ==================================================
+# CONSTRUIR LÍNEAS CON PÁGINAS
+# ==================================================
+
+def construir_lineas(paginas):
+
+    lineas = []
+
+    for pagina, contenido in paginas:
+
+        for linea in contenido.splitlines():
+
+            if not linea.strip():
+                continue
+
+            lineas.append({
+                "pagina": pagina,
+                "texto": linea.strip(),
+                "normal": normalizar(linea)
+            })
+
+    return lineas
+
+
+# ==================================================
+# DETECCIÓN FLEXIBLE DE ENCABEZADOS
+# ==================================================
+
+def buscar_encabezado(
+    lineas,
+    patrones,
+    inicio=0,
+    fin=None
+):
+
+    if fin is None:
+        fin = len(lineas)
+
+    if isinstance(patrones, str):
+        patrones = [patrones]
+
+    for i in range(inicio, fin):
+
+        # Permite encabezados divididos
+        # hasta en tres líneas consecutivas.
+
+        for cantidad in (1, 2, 3):
+
+            if i + cantidad > fin:
+                continue
+
+            texto = " ".join(
+                lineas[j]["normal"]
+                for j in range(i, i + cantidad)
+            )
+
+            for patron in patrones:
+
+                if re.fullmatch(patron, texto):
+                    return i
+
+    return None
+
+
+# ==================================================
+# ENCABEZADOS PRINCIPALES
+# ==================================================
+
+PATRONES_PRINCIPALES = {
+
+    "admision": [
+        r"2\.2\.1\.1\.?\s*documentos para la admision de (?:la |las )?ofertas?"
+    ],
+
+    "acreditacion": [
+        r"2\.2\.1\.2\.?\s*documentos para acreditar (?:los )?requisitos de calificacion"
+    ],
+
+    "facultativa": [
+        r"2\.2\.2\.?\s*documentacion de presentacion facultativa"
+    ],
+
+    "contrato": [
+        r"2\.3\.?\s*requisitos para (?:el )?perfeccionamiento del contrato"
+    ],
+
+    "contrato_fin": [
+        r"2\.4\.?\s*perfeccionamiento del contrato"
+    ]
+
+}
+
+
+# ==================================================
+# DELIMITAR SECCIONES
+# ==================================================
+
+def delimitar(
+    lineas,
+    inicio,
+    fin
+):
+
+    if inicio is None or fin is None:
+        return []
+
+    if inicio >= fin:
+        return []
+
+    return lineas[inicio:fin]
+
+
+# ==================================================
+# CREAR REQUISITO
+# ==================================================
+
+def crear_requisito(
+    apartado,
+    subcategoria,
+    bloque,
+    condicion="Según bases"
+):
+
+    if not bloque:
+        return None
+
+    texto = "\n".join(
+        linea["texto"]
+        for linea in bloque
+    ).strip()
+
+    if not texto:
+        return None
+
+    return {
+
+        "apartado": apartado,
+
+        "subcategoria": subcategoria,
+
+        "pagina_inicio": bloque[0]["pagina"],
+
+        "pagina_fin": bloque[-1]["pagina"],
+
+        "texto": texto,
+
+        "condicion": condicion
+
+    }
+
+
+# ==================================================
+# DIVIDIR DOCUMENTOS ENUMERADOS
+# ==================================================
+
+def dividir_documentos(bloque):
+
+    posiciones = []
+
+    for i, linea in enumerate(bloque):
+
+        if re.match(
+            r"^[a-z]\)\s+",
+            linea["normal"]
+        ):
+            posiciones.append(i)
+
+    if not posiciones:
+        return []
+
+    documentos = []
+
+    for i, inicio in enumerate(posiciones):
+
+        if i + 1 < len(posiciones):
+            fin = posiciones[i + 1]
+        else:
+            fin = len(bloque)
+
+        documentos.append(
+            bloque[inicio:fin]
+        )
+
+    return documentos
+
+
+# ==================================================
+# MOTOR PRINCIPAL
 # ==================================================
 
 def analizar_requisitos(paginas):
@@ -248,7 +364,7 @@ def analizar_requisitos(paginas):
         condicion="Según bases"
     ):
 
-        requisito = crear_resultado(
+        requisito = crear_requisito(
             apartado,
             subcategoria,
             bloque,
@@ -262,62 +378,42 @@ def analizar_requisitos(paginas):
     # IDENTIFICAR SECCIÓN ESPECÍFICA
     # ==============================================
 
-    seccion_especifica = buscar_encabezado(
+    especifica = buscar_encabezado(
         lineas,
         r"seccion especifica"
     )
 
-    if seccion_especifica is None:
+    if especifica is None:
 
         advertencias.append(
-            "No se encontró la Sección Específica. "
-            "No se clasificaron requisitos para "
-            "evitar mezclar información."
+            "No se identificó la Sección Específica."
         )
 
         return resultados, advertencias
 
     # ==============================================
-    # LOCALIZAR LOS APARTADOS PRINCIPALES
+    # IDENTIFICAR LÍMITES PRINCIPALES
     # ==============================================
 
-    admision = buscar_encabezado(
-        lineas,
-        r"2\.2\.1\.1\.?\s*documentos para la "
-        r"admision de (?:la |las )?ofertas?",
-        seccion_especifica
-    )
+    posiciones = {}
 
-    acreditacion = buscar_encabezado(
-        lineas,
-        r"2\.2\.1\.2\.?\s*documentos para acreditar "
-        r"(?:los )?requisitos de calificacion",
-        seccion_especifica
-    )
+    for clave, patrones in PATRONES_PRINCIPALES.items():
 
-    facultativa = buscar_encabezado(
-        lineas,
-        r"2\.2\.2\.?\s*documentacion de "
-        r"presentacion facultativa",
-        seccion_especifica
-    )
+        posiciones[clave] = buscar_encabezado(
+            lineas,
+            patrones,
+            especifica
+        )
 
-    contrato = buscar_encabezado(
-        lineas,
-        r"2\.3\.?\s*requisitos para "
-        r"(?:el )?perfeccionamiento del contrato",
-        seccion_especifica
-    )
-
-    contrato_fin = buscar_encabezado(
-        lineas,
-        r"2\.4\.?\s*perfeccionamiento del contrato",
-        seccion_especifica
-    )
+    admision = posiciones["admision"]
+    acreditacion = posiciones["acreditacion"]
+    facultativa = posiciones["facultativa"]
+    contrato = posiciones["contrato"]
+    contrato_fin = posiciones["contrato_fin"]
 
     # ==============================================
     # APARTADO 1
-    # DOCUMENTOS PARA ADMISIÓN DE OFERTAS
+    # ADMISIÓN DE OFERTAS
     # ==============================================
 
     if (
@@ -326,51 +422,46 @@ def analizar_requisitos(paginas):
         and admision < acreditacion
     ):
 
-        bloque = obtener_segmento(
+        bloque = delimitar(
             lineas,
             admision + 1,
             acreditacion
         )
 
-        primer_literal = None
+        documentos = dividir_documentos(bloque)
 
-        for indice, elemento in enumerate(bloque):
+        for documento in documentos:
 
-            if re.match(
-                r"^[a-z]\)\s+",
-                elemento["normalizado"]
-            ):
-
-                primer_literal = indice
-                break
-
-        if primer_literal is not None:
-
-            documentos = dividir_literales(
-                bloque[primer_literal:]
+            texto = normalizar(
+                " ".join(
+                    x["texto"]
+                    for x in documento
+                )
             )
 
-            for documento in documentos:
+            condicion = "Documento de admisión"
 
-                agregar(
-                    0,
-                    0,
-                    documento,
-                    "Documento de admisión"
-                )
+            if any(
+                frase in texto
+                for frase in [
+                    "de ser el caso",
+                    "cuando corresponda",
+                    "en caso de consorcio"
+                ]
+            ):
+                condicion = "Condicionado"
 
-        else:
-
-            advertencias.append(
-                "No se identificaron documentos "
-                "enumerados en admisión de ofertas."
+            agregar(
+                0,
+                0,
+                documento,
+                condicion
             )
 
     else:
 
         advertencias.append(
-            "No se pudo delimitar correctamente "
-            "la sección 2.2.1.1 a 2.2.1.2."
+            "No se pudo delimitar admisión de ofertas."
         )
 
     # ==============================================
@@ -384,30 +475,26 @@ def analizar_requisitos(paginas):
         and facultativa < contrato
     ):
 
-        bloque = obtener_segmento(
+        bloque = delimitar(
             lineas,
             facultativa + 1,
             contrato
         )
 
-        for documento in dividir_literales(bloque):
+        documentos = dividir_documentos(bloque)
 
-            if not documento:
-                continue
+        for documento in documentos:
 
             texto = normalizar(
-                "\n".join(
-                    elemento["texto"]
-                    for elemento in documento
+                " ".join(
+                    x["texto"]
+                    for x in documento
                 )
             )
 
             if "bonificacion" in texto:
-
                 subcategoria = 1
-
             else:
-
                 subcategoria = 0
 
             agregar(
@@ -420,8 +507,7 @@ def analizar_requisitos(paginas):
     else:
 
         advertencias.append(
-            "No se pudo delimitar la documentación "
-            "facultativa entre 2.2.2 y 2.3."
+            "No se pudo delimitar documentación facultativa."
         )
 
     # ==============================================
@@ -435,44 +521,27 @@ def analizar_requisitos(paginas):
         and contrato < contrato_fin
     ):
 
-        bloque = obtener_segmento(
+        bloque = delimitar(
             lineas,
             contrato + 1,
             contrato_fin
         )
 
-        primer_literal = None
+        documentos = dividir_documentos(bloque)
 
-        for indice, elemento in enumerate(bloque):
+        for documento in documentos:
 
-            if re.match(
-                r"^[a-z]\)\s+",
-                elemento["normalizado"]
-            ):
-
-                primer_literal = indice
-                break
-
-        if primer_literal is not None:
-
-            documentos = dividir_literales(
-                bloque[primer_literal:]
+            agregar(
+                3,
+                0,
+                documento,
+                "Posterior a la buena pro"
             )
-
-            for documento in documentos:
-
-                agregar(
-                    3,
-                    0,
-                    documento,
-                    "Posterior a la buena pro"
-                )
 
     else:
 
         advertencias.append(
-            "No se pudo delimitar el perfeccionamiento "
-            "del contrato entre 2.3 y 2.4."
+            "No se pudo delimitar perfeccionamiento del contrato."
         )
 
     # ==============================================
@@ -480,20 +549,31 @@ def analizar_requisitos(paginas):
     # REQUISITOS DE CALIFICACIÓN
     # ==============================================
 
-    calificacion = buscar_encabezado(
-        lineas,
-        r"3\.3\.?\s*requisitos de calificacion",
-        seccion_especifica
-    )
+    # Se localiza el último encabezado real
+    # de requisitos de calificación antes
+    # del capítulo de evaluación.
 
-    if calificacion is None:
+    candidatos = []
+
+    for i in range(especifica, len(lineas)):
+
+        texto = lineas[i]["normal"]
+
+        if re.fullmatch(
+            r"3\.\d+\.?\s*requisitos de calificacion",
+            texto
+        ):
+            candidatos.append(i)
+
+    if not candidatos:
 
         advertencias.append(
-            "No se encontró el numeral 3.3 "
-            "Requisitos de Calificación."
+            "No se encontró el capítulo de requisitos de calificación."
         )
 
         return resultados, advertencias
+
+    calificacion = candidatos[-1]
 
     capitulo_iv = buscar_encabezado(
         lineas,
@@ -504,121 +584,125 @@ def analizar_requisitos(paginas):
     if capitulo_iv is None:
 
         advertencias.append(
-            "No se encontró el Capítulo IV. "
-            "No se extrajeron requisitos de calificación "
-            "para evitar mezclar capítulos."
+            "No se encontró el final del capítulo de calificación."
         )
 
         return resultados, advertencias
 
     # ==============================================
-    # IDENTIFICAR SUBCATEGORÍAS
+    # SUBCATEGORÍAS DE CALIFICACIÓN
     # ==============================================
 
-    def buscar_subcategoria(patron):
+    PATRONES_CALIFICACION = [
 
-        return buscar_encabezado(
+        [
+            r"(?:[a-z]\.?\s*)?experiencia del postor en la especialidad"
+        ],
+
+        [
+            r"(?:c\.1\.?\s*)?experiencia del personal clave"
+        ],
+
+        [
+            r"(?:c\.2\.?\s*)?calificaciones del personal clave",
+            r"(?:c\.2\.?\s*)?capacitacion del personal clave",
+            r"(?:c\.2\.?\s*)?formacion academica del personal clave"
+        ],
+
+        [
+            r"(?:c\.3\.?\s*)?equipamiento estrategico"
+        ],
+
+        [
+            r"(?:c\.4\.?\s*)?infraestructura estrategica"
+        ],
+
+        [
+            r"(?:c\.5\.?\s*)?participacion en consorcio"
+        ]
+
+    ]
+
+    puntos = []
+
+    for subcategoria, patrones in enumerate(
+        PATRONES_CALIFICACION
+    ):
+
+        posicion = buscar_encabezado(
             lineas,
-            patron,
+            patrones,
             calificacion + 1,
             capitulo_iv
         )
 
-    experiencia_postor = buscar_subcategoria(
-        r"(?:b\.?\s*)?experiencia del postor "
-        r"en la especialidad"
+        if posicion is not None:
+
+            puntos.append(
+                (posicion, subcategoria)
+            )
+
+    puntos.sort()
+
+    # ==============================================
+    # LÍMITES INTERNOS DE CALIFICACIÓN
+    # ==============================================
+
+    inicio_facultativos = buscar_encabezado(
+        lineas,
+        [
+            r"3\.\d+\.2\.?\s*requisitos de calificacion facultativos",
+            r"requisitos de calificacion facultativos"
+        ],
+        calificacion + 1,
+        capitulo_iv
     )
 
-    experiencia_personal = buscar_subcategoria(
-        r"(?:c\.1\.?\s*)?experiencia del personal clave"
-    )
-
-    calificaciones_personal = buscar_subcategoria(
-        r"(?:c\.2\.?\s*)?"
-        r"(?:calificaciones|capacitacion) "
-        r"del personal clave"
-    )
-
-    equipamiento = buscar_subcategoria(
-        r"(?:c\.3\.?\s*)?equipamiento estrategico"
-    )
-
-    infraestructura = buscar_subcategoria(
-        r"(?:c\.4\.?\s*)?infraestructura estrategica"
-    )
-
-    consorcio = buscar_subcategoria(
-        r"(?:c\.5\.?\s*)?participacion en consorcio"
+    inicio_obligatorios = buscar_encabezado(
+        lineas,
+        [
+            r"3\.\d+\.1\.?\s*requisitos de calificacion obligatorios",
+            r"requisitos de calificacion obligatorios"
+        ],
+        calificacion + 1,
+        capitulo_iv
     )
 
     # ==============================================
-    # IDENTIFICAR INICIO DE REQUISITOS FACULTATIVOS
+    # EXTRAER SUBCATEGORÍAS
     # ==============================================
 
-    inicio_facultativos = buscar_subcategoria(
-        r"3\.\d+\.2\.?\s*requisitos de "
-        r"calificacion facultativos"
-    )
-
-    # ==============================================
-    # ORGANIZAR LOS PUNTOS IDENTIFICADOS
-    # ==============================================
-
-    puntos = [
-
-        (experiencia_postor, 0),
-
-        (experiencia_personal, 1),
-
-        (calificaciones_personal, 2),
-
-        (equipamiento, 3),
-
-        (infraestructura, 4),
-
-        (consorcio, 5)
-
-    ]
-
-    puntos = [
-        punto
-        for punto in puntos
-        if punto[0] is not None
-    ]
-
-    puntos.sort(
-        key=lambda elemento: elemento[0]
-    )
-
-    # ==============================================
-    # EXTRAER CADA SUBCATEGORÍA
-    # ==============================================
-
-    for indice, (
+    for i, (
         inicio,
         subcategoria
     ) in enumerate(puntos):
 
-        if indice + 1 < len(puntos):
+        if i + 1 < len(puntos):
 
-            fin = puntos[indice + 1][0]
+            fin = puntos[i + 1][0]
 
         else:
 
             fin = capitulo_iv
 
-        # Evitar que experiencia del postor
-        # incorpore el encabezado facultativo.
+        # Evitar incorporar encabezados
+        # de requisitos obligatorios
+        # o facultativos dentro del
+        # requisito anterior.
 
-        if (
-            subcategoria == 0
-            and inicio_facultativos is not None
-            and inicio < inicio_facultativos < fin
-        ):
+        for limite in [
+            inicio_facultativos,
+            inicio_obligatorios
+        ]:
 
-            fin = inicio_facultativos
+            if (
+                limite is not None
+                and inicio < limite < fin
+            ):
 
-        bloque = obtener_segmento(
+                fin = limite
+
+        bloque = delimitar(
             lineas,
             inicio,
             fin
@@ -654,7 +738,7 @@ def analizar_requisitos(paginas):
 
 
 # ==================================================
-# PRESENTAR LOS CUATRO APARTADOS
+# MOSTRAR LOS CUATRO APARTADOS
 # ==================================================
 
 def mostrar_analisis(resultados, advertencias):
@@ -665,7 +749,7 @@ def mostrar_analisis(resultados, advertencias):
     ) in enumerate(APARTADOS, start=1):
 
         st.subheader(
-            f"{numero}. {apartado.upper()}"
+            f"{numero}. {apartado}"
         )
 
         for indice, subcategoria in enumerate(
@@ -704,8 +788,7 @@ def mostrar_analisis(resultados, advertencias):
             if not encontrados:
 
                 st.info(
-                    "No identificado con las reglas actuales. "
-                    "Revisar las bases originales."
+                    "No identificado con las reglas actuales."
                 )
 
                 continue
@@ -715,32 +798,21 @@ def mostrar_analisis(resultados, advertencias):
                 start=1
             ):
 
-                pagina_inicio = requisito[
-                    "pagina_inicio"
-                ]
+                inicio = requisito["pagina_inicio"]
+                fin = requisito["pagina_fin"]
 
-                pagina_fin = requisito[
-                    "pagina_fin"
-                ]
-
-                if pagina_inicio == pagina_fin:
-
-                    pagina = str(pagina_inicio)
-
-                else:
-
-                    pagina = (
-                        f"{pagina_inicio} a {pagina_fin}"
-                    )
+                pagina = (
+                    str(inicio)
+                    if inicio == fin
+                    else f"{inicio} a {fin}"
+                )
 
                 with st.expander(
-                    f"Requisito {posicion} "
-                    f"| Página {pagina}"
+                    f"Requisito {posicion} | Página {pagina}"
                 ):
 
                     st.write(
-                        f"**Condición:** "
-                        f"{requisito['condicion']}"
+                        f"**Condición:** {requisito['condicion']}"
                     )
 
                     st.write(
@@ -751,121 +823,19 @@ def mostrar_analisis(resultados, advertencias):
                         "Texto original de las bases",
                         value=requisito["texto"],
                         height=250,
-                        key=(
-                            f"requisito_{numero}_"
-                            f"{indice}_{posicion}"
-                        )
+                        key=f"req_{numero}_{indice}_{posicion}"
                     )
 
         if numero < 4:
             st.divider()
 
-    # ==============================================
-    # ADVERTENCIAS
-    # ==============================================
-
     for advertencia in advertencias:
-
         st.warning(advertencia)
 
     st.info(
-        "Los resultados son preliminares. "
-        "Verifique los requisitos y su forma "
-        "de acreditación contra las bases originales. "
-        "No identificado no significa no exigido."
-    )
-
-
-# ==================================================
-# AUTENTICACIÓN
-# ==================================================
-
-def verificar_acceso():
-
-    if st.session_state.get(
-        "autenticado",
-        False
-    ):
-
-        return True
-
-    st.title("🔐 LICITADOR IA")
-
-    st.subheader("Acceso al sistema")
-
-    with st.form("formulario_acceso"):
-
-        password = st.text_input(
-            "Contraseña",
-            type="password"
-        )
-
-        ingresar = st.form_submit_button(
-            "Ingresar"
-        )
-
-    if ingresar:
-
-        correcta = st.secrets.get(
-            "APP_PASSWORD",
-            ""
-        )
-
-        if correcta and hmac.compare_digest(
-            password,
-            correcta
-        ):
-
-            st.session_state.autenticado = True
-            st.rerun()
-
-        else:
-
-            st.error(
-                "Contraseña incorrecta o no configurada."
-            )
-
-    return False
-
-
-if not verificar_acceso():
-    st.stop()
-
-
-# ==================================================
-# CERRAR SESIÓN
-# ==================================================
-
-with st.sidebar:
-
-    st.success("Sesión iniciada")
-
-    if st.button("Cerrar sesión"):
-
-        st.session_state.clear()
-        st.rerun()
-
-
-# ==================================================
-# CONEXIÓN CON SUPABASE
-# ==================================================
-
-@st.cache_resource
-def conectar_supabase():
-
-    url = st.secrets["SUPABASE_URL"]
-
-    clave = st.secrets["SUPABASE_SECRET_KEY"]
-
-    if not url or not clave:
-
-        raise ValueError(
-            "Faltan credenciales de Supabase."
-        )
-
-    return create_client(
-        url,
-        clave
+        "Resultados preliminares. "
+        "Verifique los requisitos y las formas "
+        "de acreditación contra las bases originales."
     )
 
 
@@ -882,7 +852,7 @@ st.write(
 
 
 # ==================================================
-# VERIFICACIÓN DEL OCR
+# VERIFICACIÓN OCR
 # ==================================================
 
 st.subheader("Estado del motor OCR")
@@ -900,16 +870,9 @@ try:
     )
 
     if "spa" in idiomas:
-
-        st.success(
-            "Idioma español disponible"
-        )
-
+        st.success("Idioma español disponible")
     else:
-
-        st.warning(
-            "Idioma español no disponible"
-        )
+        st.warning("Idioma español no disponible")
 
 except Exception as e:
 
@@ -937,10 +900,6 @@ if archivo_pdf is not None:
     identificador = hashlib.sha256(
         pdf_bytes
     ).hexdigest()
-
-    # ==============================================
-    # IDENTIFICAR CAMBIO DE DOCUMENTO
-    # ==============================================
 
     if st.session_state.get(
         "archivo_procesado"
@@ -976,9 +935,9 @@ if archivo_pdf is not None:
         mime="application/pdf"
     )
 
-    # ==============================================
-    # PROCESAMIENTO DEL PDF
-    # ==============================================
+    # ======================================
+    # LECTURA DEL PDF
+    # ======================================
 
     st.subheader(
         "Lectura automática del PDF"
@@ -988,9 +947,9 @@ if archivo_pdf is not None:
 
         paginas = []
 
-        paginas_digitales = 0
-        paginas_ocr = 0
-        paginas_sin_texto = 0
+        digitales = 0
+        escaneadas = 0
+        sin_texto = 0
 
         for clave in [
             "texto_extraido",
@@ -1017,7 +976,6 @@ if archivo_pdf is not None:
                     total_paginas = len(pdf)
 
                     if total_paginas == 0:
-
                         raise ValueError(
                             "El PDF no contiene páginas."
                         )
@@ -1035,7 +993,7 @@ if archivo_pdf is not None:
 
                         if texto.strip():
 
-                            paginas_digitales += 1
+                            digitales += 1
 
                         else:
 
@@ -1059,27 +1017,17 @@ if archivo_pdf is not None:
                             )
 
                             if texto.strip():
-
-                                paginas_ocr += 1
-
+                                escaneadas += 1
                             else:
-
-                                paginas_sin_texto += 1
+                                sin_texto += 1
 
                         paginas.append(
-                            (
-                                numero,
-                                texto
-                            )
+                            (numero, texto)
                         )
 
                         progreso.progress(
                             numero / total_paginas
                         )
-
-            # ======================================
-            # CONSTRUIR TEXTO COMPLETO
-            # ======================================
 
             texto_completo = "".join(
 
@@ -1107,15 +1055,15 @@ if archivo_pdf is not None:
             )
 
             st.write(
-                f"Páginas digitales: {paginas_digitales}"
+                f"Páginas digitales: {digitales}"
             )
 
             st.write(
-                f"Páginas OCR: {paginas_ocr}"
+                f"Páginas OCR: {escaneadas}"
             )
 
             st.write(
-                f"Páginas sin texto: {paginas_sin_texto}"
+                f"Páginas sin texto: {sin_texto}"
             )
 
         except Exception as e:
@@ -1124,9 +1072,9 @@ if archivo_pdf is not None:
                 f"Error al procesar PDF: {e}"
             )
 
-    # ==============================================
-    # RESULTADOS DEL PDF
-    # ==============================================
+    # ======================================
+    # RESULTADOS
+    # ======================================
 
     if st.session_state.get("texto_extraido"):
 
@@ -1147,9 +1095,9 @@ if archivo_pdf is not None:
             mime="text/plain"
         )
 
-        # ==========================================
-        # FASE 3: ANALIZADOR DE REQUISITOS
-        # ==========================================
+        # ==================================
+        # FASE 3
+        # ==================================
 
         st.divider()
 
@@ -1184,9 +1132,9 @@ if archivo_pdf is not None:
                 advertencias
             )
 
-        # ==========================================
+        # ==================================
         # GUARDADO EN SUPABASE
-        # ==========================================
+        # ==================================
 
         st.divider()
 

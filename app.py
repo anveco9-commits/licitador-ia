@@ -1193,17 +1193,22 @@ if archivo_pdf is not None:
                             "**Observación:**"
                         )
 
-                        st.write(
-                            observacion["observacion"]
+                                               texto_observacion = observacion.get(
+                            "observacion"
                         )
+
+                        if not texto_observacion:
+                            texto_observacion = generar_borrador(
+                                observacion
+                            )
+
+                        st.write(texto_observacion)
 
                         # ==================================
                         # DESCARGAR BORRADOR
                         # ==================================
 
-                        borrador = generar_borrador(
-                            observacion
-                        )
+                                               borrador = texto_observacion
 
                         st.download_button(
                             label="Descargar observación",

@@ -1,17 +1,26 @@
 # ==========================================================
 # LICITADOR IA
-# MOTOR DE INTELIGENCIA ARTIFICIAL GEMINI
+# MOTOR GEMINI CON REINTENTOS Y CONTROL DE ERRORES
 # ==========================================================
 
 import json
 import re
+import time
 import unicodedata
 
 from google import genai
 from google.genai import types
 
 
+# ==========================================================
+# CONFIGURACIÓN
+# ==========================================================
+
 MODELO_GEMINI = "gemini-3.8-flash"
+
+MAX_INTENTOS = 3
+
+ESPERAS = [2, 4, 8]
 
 
 # ==========================================================
@@ -55,7 +64,29 @@ def crear_cliente(api_key):
 
 
 # ==========================================================
-# CONSULTA ESTRUCTURADA
+# IDENTIFICAR ERRORES TEMPORALES
+# ==========================================================
+
+def es_error_temporal(error):
+
+    mensaje = str(error).lower()
+
+    indicadores = [
+        "503",
+        "unavailable",
+        "high demand",
+        "overloaded",
+        "temporarily unavailable"
+    ]
+
+    return any(
+        indicador in mensaje
+        for indicador in indicadores
+    )
+
+
+# ==========================================================
+# CONSULTAR GEMINI CON REINTENTOS
 # ==========================================================
 
 def consultar_gemini(
@@ -64,37 +95,62 @@ def consultar_gemini(
     contenido
 ):
 
-    with crear_cliente(api_key) as cliente:
+    ultimo_error = None
 
-        respuesta = cliente.models.generate_content(
-            model=MODELO_GEMINI,
-            contents=contenido,
-            config=types.GenerateContentConfig(
-                system_instruction=instrucciones,
-                temperature=0.1,
-                response_mime_type="application/json"
+    for intento in range(MAX_INTENTOS):
+
+        try:
+
+            with crear_cliente(api_key) as cliente:
+
+                respuesta = cliente.models.generate_content(
+                    model=MODELO_GEMINI,
+                    contents=contenido,
+                    config=types.GenerateContentConfig(
+                        system_instruction=instrucciones,
+                        temperature=0.1,
+                        response_mime_type="application/json"
+                    )
+                )
+
+            if not respuesta.text:
+                raise ValueError(
+                    "Gemini devolvió una respuesta vacía."
+                )
+
+            resultado = json.loads(
+                respuesta.text
             )
-        )
 
-    if not respuesta.text:
-        raise ValueError(
-            "Gemini devolvió una respuesta vacía."
-        )
+            if not isinstance(resultado, dict):
+                raise ValueError(
+                    "Gemini devolvió un formato inesperado."
+                )
 
-    resultado = json.loads(
-        respuesta.text
+            return resultado
+
+        except Exception as error:
+
+            ultimo_error = error
+
+            if not es_error_temporal(error):
+                raise
+
+            if intento < MAX_INTENTOS - 1:
+
+                time.sleep(
+                    ESPERAS[intento]
+                )
+
+    raise RuntimeError(
+        "Gemini no respondió después de "
+        f"{MAX_INTENTOS} intentos. "
+        f"Último error: {ultimo_error}"
     )
-
-    if not isinstance(resultado, dict):
-        raise ValueError(
-            "La respuesta no tiene el formato esperado."
-        )
-
-    return resultado
 
 
 # ==========================================================
-# PREPARAR PÁGINAS
+# PREPARAR DOCUMENTO
 # ==========================================================
 
 def preparar_documento(paginas):
@@ -114,7 +170,7 @@ def preparar_documento(paginas):
 
 
 # ==========================================================
-# DIVIDIR DOCUMENTO PARA CONTROLAR CUOTAS
+# DIVIDIR DOCUMENTO
 # ==========================================================
 
 def dividir_paginas(
@@ -167,7 +223,7 @@ def dividir_paginas(
 
 
 # ==========================================================
-# ANALIZADOR DE REQUISITOS CON GEMINI
+# ANALIZADOR DE REQUISITOS CON IA
 # ==========================================================
 
 def analizar_requisitos_ia(
@@ -180,8 +236,7 @@ def analizar_requisitos_ia(
 Eres un especialista en análisis documental
 de contrataciones públicas del Perú.
 
-Tu tarea es revisar y mejorar la identificación
-de requisitos realizada por otro analizador.
+Revisa y mejora la identificación de requisitos.
 
 Clasifica exclusivamente en:
 
@@ -192,15 +247,13 @@ Clasifica exclusivamente en:
 
 REGLAS:
 
-- No mezclar los cuatro apartados.
+- No mezclar apartados.
 - No inventar requisitos.
 - No inventar páginas.
-- Identificar únicamente requisitos presentes
-  en el texto proporcionado.
-- Distinguir obligaciones de condiciones facultativas.
-- Detectar posibles omisiones del análisis previo.
-- Conservar la evidencia documental.
-- No presentar interpretaciones como citas literales.
+- Distinguir documentos obligatorios y facultativos.
+- Identificar posibles omisiones.
+- Mantener evidencia literal del PDF.
+- No convertir interpretaciones en citas.
 
 Devuelve JSON:
 
@@ -215,7 +268,8 @@ Devuelve JSON:
   ]
 }
 
-Si no encuentras requisitos, devuelve una lista vacía.
+Si no hay evidencia suficiente,
+devuelve una lista vacía.
 """
 
     resultados = []
@@ -265,6 +319,7 @@ Si no encuentras requisitos, devuelve una lista vacía.
         paginas_originales = {}
 
         for numero, texto in grupo:
+
             paginas_originales.setdefault(
                 numero,
                 ""
@@ -348,8 +403,8 @@ def detectar_observaciones_ia(
 ):
 
     instrucciones = """
-Eres un analizador jurídico de contrataciones
-públicas del Perú.
+Eres un analizador jurídico documental
+de contrataciones públicas del Perú.
 
 Identifica posibles restricciones,
 contradicciones y exigencias desproporcionadas
@@ -358,9 +413,9 @@ en bases y términos de referencia.
 Considera la Ley N.º 32069, su Reglamento
 y las bases estándar aplicables.
 
-Los acuerdos y resoluciones del Tribunal
-solo pueden citarse cuando estén incluidos
-en las referencias jurídicas proporcionadas.
+No cites acuerdos ni resoluciones del Tribunal
+si no están respaldados por referencias
+jurídicas verificadas.
 
 REGLAS:
 
@@ -374,16 +429,6 @@ REGLAS:
 - No afirmar que el cronograma está vigente.
 - No presentar borradores como documentos
   jurídicamente validados.
-
-Cada posible observación debe contener:
-
-1. Página exacta del PDF.
-2. Observación formal.
-3. Evidencia literal que permita comprobar
-   la ubicación y el requisito observado.
-
-La observación debe explicar el posible problema,
-su fundamento preliminar y la modificación solicitada.
 
 Devuelve JSON:
 
@@ -411,7 +456,7 @@ devuelve una lista vacía.
         contenido = preparar_documento(grupo)
 
         contenido += (
-            "\n\nREFERENCIAS JURÍDICAS VERIFICADAS:\n"
+            "\n\nREFERENCIAS JURÍDICAS:\n"
             + str(referencias_juridicas)
         )
 
@@ -499,7 +544,7 @@ devuelve una lista vacía.
 
 
 # ==========================================================
-# VALIDACIÓN DE RESULTADOS
+# VALIDACIÓN DE OBSERVACIONES
 # ==========================================================
 
 def validar_observaciones_ia(

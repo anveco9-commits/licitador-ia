@@ -7,3 +7,4 @@ supabase
 scikit-learn
 rapidfuzz
 Pillow
+google-genai

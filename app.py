@@ -1113,7 +1113,7 @@ if archivo_pdf is not None:
                 avisos
             )
 
-        # ==================================================
+            # ==================================================
         # DETECTOR Y GENERADOR DE OBSERVACIONES
         # ==================================================
 
@@ -1121,11 +1121,6 @@ if archivo_pdf is not None:
 
         st.header(
             "DETECTOR Y GENERADOR DE OBSERVACIONES"
-        )
-
-        st.write(
-            "Identificación preliminar de posibles "
-            "observaciones a las bases de contratación."
         )
 
         if st.button(
@@ -1144,10 +1139,7 @@ if archivo_pdf is not None:
                     observaciones
                 )
 
-        if (
-            "observaciones_detectadas"
-            in st.session_state
-        ):
+        if "observaciones_detectadas" in st.session_state:
 
             observaciones = (
                 st.session_state.observaciones_detectadas
@@ -1156,10 +1148,8 @@ if archivo_pdf is not None:
             if not observaciones:
 
                 st.info(
-                    "No se detectaron indicios con "
-                    "las reglas actuales. "
-                    "Esto no garantiza que las bases "
-                    "estén libres de irregularidades."
+                    "No se detectaron posibles observaciones "
+                    "con las reglas actuales."
                 )
 
             else:
@@ -1173,46 +1163,75 @@ if archivo_pdf is not None:
                         f"Observación {numero}"
                     ):
 
-                        # ==================================
                         # CAMPO 1: PÁGINA
-                        # ==================================
 
-                        st.write(
-                            "**Página:**"
+                        pagina = observacion.get(
+                            "pagina",
+                            "No identificada"
                         )
 
                         st.write(
-                            observacion["pagina"]
+                            f"**Página:** {pagina}"
                         )
 
-                        # ==================================
                         # CAMPO 2: OBSERVACIÓN
-                        # ==================================
+
+                        texto_observacion = observacion.get(
+                            "observacion"
+                        )
+
+                        if not texto_observacion:
+
+                            requisito = observacion.get(
+                                "requisito",
+                                ""
+                            )
+
+                            problema = observacion.get(
+                                "posible_problema",
+                                ""
+                            )
+
+                            fundamento = observacion.get(
+                                "fundamento",
+                                ""
+                            )
+
+                            solicitud = observacion.get(
+                                "solicitud",
+                                ""
+                            )
+
+                            texto_observacion = (
+                                f"Se formula observación respecto "
+                                f"del siguiente requisito:\n\n"
+                                f"{requisito}\n\n"
+                                f"{problema}\n\n"
+                                f"{fundamento}\n\n"
+                                f"{solicitud}"
+                            )
 
                         st.write(
                             "**Observación:**"
                         )
 
-                                               texto_observacion = observacion.get(
-                            "observacion"
+                        st.write(
+                            texto_observacion
                         )
 
-                        if not texto_observacion:
-                            texto_observacion = generar_borrador(
-                                observacion
-                            )
+                        # DESCARGAR OBSERVACIÓN
 
-                        st.write(texto_observacion)
-
-                        # ==================================
-                        # DESCARGAR BORRADOR
-                        # ==================================
-
-                                               borrador = texto_observacion
+                        contenido_descarga = (
+                            f"PÁGINA: {pagina}\n\n"
+                            f"OBSERVACIÓN:\n"
+                            f"{texto_observacion}"
+                        )
 
                         st.download_button(
                             label="Descargar observación",
-                            data=borrador.encode("utf-8"),
+                            data=contenido_descarga.encode(
+                                "utf-8"
+                            ),
                             file_name=(
                                 f"observacion_{numero}.txt"
                             ),
@@ -1223,14 +1242,12 @@ if archivo_pdf is not None:
                         )
 
         st.caption(
-            "Las observaciones generadas son preliminares. "
-            "Antes de presentarlas en SEACE 3.0, "
-            "deben verificarse las disposiciones "
-            "aplicables de la Ley N.º 32069, "
-            "su Reglamento, los criterios jurídicos "
-            "pertinentes y el cronograma del procedimiento."
+            "Las observaciones son preliminares. "
+            "Verificar la Ley N.º 32069, su Reglamento, "
+            "las bases estándar, los criterios aplicables "
+            "del Tribunal y el cronograma del procedimiento "
+            "antes de presentarlas en SEACE 3.0."
         )
-
         # ==================================================
         # GUARDADO EN SUPABASE
         # ==================================================

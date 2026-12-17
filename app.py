@@ -1,6 +1,7 @@
 # ==========================================================
 # LICITADOR IA
-# APLICACIÓN PRINCIPAL
+# APLICACION PRINCIPAL
+# MOTOR DOCUMENTAL + GEMINI + OBSERVACIONES + SUPABASE
 # ==========================================================
 
 import io
@@ -17,14 +18,17 @@ from PIL import Image
 from supabase import create_client
 from rapidfuzz import fuzz
 
-from observaciones import (
-    detectar_observaciones,
-    generar_borrador
+from observaciones import detectar_observaciones
+
+from gemini_ia import (
+    analizar_requisitos_ia,
+    detectar_observaciones_ia,
+    validar_observaciones_ia
 )
 
 
 # ==========================================================
-# CONFIGURACIÓN
+# CONFIGURACION GENERAL
 # ==========================================================
 
 st.set_page_config(
@@ -35,15 +39,13 @@ st.set_page_config(
 
 
 # ==========================================================
-# CUATRO APARTADOS DEL ANALIZADOR
+# CUATRO APARTADOS
 # ==========================================================
 
 SECCIONES = [
     (
         "DOCUMENTOS PARA ADMISIÓN DE OFERTAS",
-        [
-            "Documentos y anexos"
-        ]
+        ["Documentos y anexos"]
     ),
     (
         "DOCUMENTOS PARA ACREDITAR LOS REQUISITOS DE CALIFICACIÓN",
@@ -65,15 +67,13 @@ SECCIONES = [
     ),
     (
         "PERFECCIONAMIENTO DEL CONTRATO",
-        [
-            "Documentos posteriores a la buena pro"
-        ]
+        ["Documentos posteriores a la buena pro"]
     )
 ]
 
 
 # ==========================================================
-# DICCIONARIO DE ENCABEZADOS
+# ENCABEZADOS DEL ANALIZADOR ORIGINAL
 # ==========================================================
 
 TITULOS = {
@@ -130,7 +130,7 @@ TITULOS = {
 
 
 # ==========================================================
-# NORMALIZACIÓN DE TEXTO
+# NORMALIZACION
 # ==========================================================
 
 def normalizar(texto):
@@ -153,10 +153,6 @@ def normalizar(texto):
     ).strip()
 
 
-# ==========================================================
-# CONVERTIR PÁGINAS EN LÍNEAS
-# ==========================================================
-
 def lineas_pdf(paginas):
 
     return [
@@ -172,7 +168,7 @@ def lineas_pdf(paginas):
 
 
 # ==========================================================
-# DETECCIÓN DE ENCABEZADOS
+# DETECCION DE ENCABEZADOS
 # ==========================================================
 
 def encabezado_candidato(lineas, indice):
@@ -213,11 +209,7 @@ def encabezado_candidato(lineas, indice):
             if puntuacion >= 87:
 
                 opciones.append(
-                    (
-                        puntuacion,
-                        clave,
-                        longitud
-                    )
+                    (puntuacion, clave, longitud)
                 )
 
     return max(
@@ -226,14 +218,9 @@ def encabezado_candidato(lineas, indice):
     )
 
 
-# ==========================================================
-# LOCALIZAR ENCABEZADOS
-# ==========================================================
-
 def localizar_encabezados(lineas):
 
     candidatos = []
-
     indice = 0
 
     while indice < len(lineas):
@@ -257,14 +244,13 @@ def localizar_encabezados(lineas):
             indice += longitud
 
         else:
-
             indice += 1
 
     return candidatos
 
 
 # ==========================================================
-# DIVIDIR DOCUMENTOS
+# DIVISION DE DOCUMENTOS
 # ==========================================================
 
 def dividir_documentos(bloque):
@@ -279,10 +265,7 @@ def dividir_documentos(bloque):
     ]
 
     if not posiciones:
-
-        return [
-            bloque
-        ] if bloque else []
+        return [bloque] if bloque else []
 
     return [
         bloque[
@@ -297,25 +280,18 @@ def dividir_documentos(bloque):
 
 
 # ==========================================================
-# ANALIZADOR DE REQUISITOS
+# ANALIZADOR ORIGINAL DE REQUISITOS
 # ==========================================================
 
 def analizar_requisitos(paginas):
 
     lineas = lineas_pdf(paginas)
-
     titulos = localizar_encabezados(lineas)
 
     resultados = []
-
     avisos = []
 
-    def guardar(
-        apartado,
-        sub,
-        bloque,
-        condicion
-    ):
+    def guardar(apartado, sub, bloque, condicion):
 
         texto = "\n".join(
             elemento["texto"]
@@ -333,11 +309,7 @@ def analizar_requisitos(paginas):
                 "condicion": condicion
             })
 
-    def buscar(
-        clave,
-        despues=0,
-        antes=None
-    ):
+    def buscar(clave, despues=0, antes=None):
 
         limite = (
             len(lineas)
@@ -351,7 +323,6 @@ def analizar_requisitos(paginas):
                 evento["clave"] == clave
                 and despues <= evento["inicio"] < limite
             ):
-
                 return evento
 
         return None
@@ -378,15 +349,9 @@ def analizar_requisitos(paginas):
         contrato["fin"] if contrato else 0
     )
 
-    # ======================================================
-    # 1. DOCUMENTOS PARA ADMISIÓN
-    # ======================================================
+    # ADMISION
 
-    if (
-        adm
-        and acr
-        and adm["fin"] < acr["inicio"]
-    ):
+    if adm and acr and adm["fin"] < acr["inicio"]:
 
         bloque = lineas[
             adm["fin"]:acr["inicio"]
@@ -417,28 +382,18 @@ def analizar_requisitos(paginas):
             )
 
             guardar(
-                0,
-                0,
-                documento,
-                estado
+                0, 0, documento, estado
             )
 
     else:
 
         avisos.append(
-            "No se delimitó la sección de admisión "
-            "con evidencia suficiente."
+            "No se delimitó la sección de admisión."
         )
 
-    # ======================================================
-    # 3. DOCUMENTACIÓN FACULTATIVA
-    # ======================================================
+    # DOCUMENTACION FACULTATIVA
 
-    if (
-        fac
-        and contrato
-        and fac["fin"] < contrato["inicio"]
-    ):
+    if fac and contrato and fac["fin"] < contrato["inicio"]:
 
         bloque = lineas[
             fac["fin"]:contrato["inicio"]
@@ -454,28 +409,21 @@ def analizar_requisitos(paginas):
             )
 
             sub = (
-                1
-                if "bonificacion" in inicio
+                1 if "bonificacion" in inicio
                 else 0
             )
 
             guardar(
-                2,
-                sub,
-                documento,
-                "Facultativo"
+                2, sub, documento, "Facultativo"
             )
 
     else:
 
         avisos.append(
-            "No se delimitó la documentación "
-            "facultativa con evidencia suficiente."
+            "No se delimitó la documentación facultativa."
         )
 
-    # ======================================================
-    # 4. PERFECCIONAMIENTO DEL CONTRATO
-    # ======================================================
+    # PERFECCIONAMIENTO
 
     if (
         contrato
@@ -499,13 +447,10 @@ def analizar_requisitos(paginas):
     else:
 
         avisos.append(
-            "No se delimitó el perfeccionamiento "
-            "del contrato con evidencia suficiente."
+            "No se delimitó el perfeccionamiento del contrato."
         )
 
-    # ======================================================
-    # 2. REQUISITOS DE CALIFICACIÓN
-    # ======================================================
+    # CALIFICACION
 
     candidatos = [
         evento
@@ -530,7 +475,6 @@ def analizar_requisitos(paginas):
             or not adicional
             or oblig["inicio"] >= adicional["inicio"]
         ):
-
             continue
 
         fin_cal = next(
@@ -607,26 +551,21 @@ def analizar_requisitos(paginas):
     ):
 
         avisos.append(
-            "No se delimitaron requisitos de "
-            "calificación con evidencia suficiente."
+            "No se delimitaron requisitos de calificación."
         )
 
     return resultados, avisos
 
 
 # ==========================================================
-# MOSTRAR RESULTADOS DE REQUISITOS
+# MOSTRAR REQUISITOS
 # ==========================================================
 
-def mostrar_resultados(
-    resultados,
-    avisos
-):
+def mostrar_resultados(resultados, avisos):
 
-    for numero, (
-        apartado,
-        subcategorias
-    ) in enumerate(SECCIONES):
+    for numero, (apartado, subcategorias) in enumerate(
+        SECCIONES
+    ):
 
         st.subheader(
             f"{numero + 1}. {apartado}"
@@ -664,14 +603,10 @@ def mostrar_resultados(
             if not elementos:
 
                 st.info(
-                    "No identificado con evidencia suficiente. "
-                    "Revisar las bases."
+                    "No identificado con evidencia suficiente."
                 )
 
-            for indice_requisito, resultado in enumerate(
-                elementos,
-                start=1
-            ):
+            for j, resultado in enumerate(elementos):
 
                 paginas = (
                     str(resultado["pagina"])
@@ -683,23 +618,18 @@ def mostrar_resultados(
                 )
 
                 with st.expander(
-                    f"Requisito {indice_requisito} "
-                    f"| Página {paginas}"
+                    f"Requisito {j + 1} | Página {paginas}"
                 ):
 
                     st.write(
-                        f"**Condición:** "
-                        f"{resultado['condicion']}"
+                        f"**Condición:** {resultado['condicion']}"
                     )
 
                     st.text_area(
                         "Evidencia original",
                         value=resultado["texto"],
                         height=220,
-                        key=(
-                            f"evidencia_{numero}_"
-                            f"{indice}_{indice_requisito}"
-                        )
+                        key=f"evidencia_{numero}_{indice}_{j}"
                     )
 
         if numero < 3:
@@ -708,14 +638,252 @@ def mostrar_resultados(
     for aviso in avisos:
         st.warning(aviso)
 
-    st.caption(
-        "Resultados preliminares. "
-        "Verificar los requisitos en las bases originales."
-    )
+
+# ==========================================================
+# PREPARAR REQUISITOS PREVIOS PARA GEMINI
+# ==========================================================
+
+def preparar_requisitos_previos(resultados):
+
+    previos = []
+
+    for resultado in resultados:
+
+        previos.append({
+            "apartado": resultado["apartado"] + 1,
+            "pagina": resultado["pagina"],
+            "requisito": resultado["texto"],
+            "condicion": resultado["condicion"]
+        })
+
+    return previos
 
 
 # ==========================================================
-# AUTENTICACIÓN
+# VALIDAR REQUISITOS DE GEMINI
+# ==========================================================
+
+def validar_requisitos_gemini(resultado, paginas):
+
+    if not isinstance(resultado, dict):
+        return []
+
+    elementos = resultado.get(
+        "requisitos",
+        []
+    )
+
+    if not isinstance(elementos, list):
+        return []
+
+    paginas_validas = {
+        numero
+        for numero, _ in paginas
+    }
+
+    validos = []
+    vistos = set()
+
+    for elemento in elementos:
+
+        if not isinstance(elemento, dict):
+            continue
+
+        apartado = elemento.get("apartado")
+        pagina = elemento.get("pagina")
+        requisito = elemento.get("requisito")
+        evidencia = elemento.get("evidencia")
+
+        if type(apartado) is not int:
+            continue
+
+        if apartado not in (1, 2, 3, 4):
+            continue
+
+        if type(pagina) is not int:
+            continue
+
+        if pagina not in paginas_validas:
+            continue
+
+        if not isinstance(requisito, str):
+            continue
+
+        if not isinstance(evidencia, str):
+            continue
+
+        if len(evidencia.strip()) < 15:
+            continue
+
+        clave = (
+            apartado,
+            pagina,
+            normalizar(evidencia)
+        )
+
+        if clave in vistos:
+            continue
+
+        vistos.add(clave)
+
+        validos.append({
+            "apartado": apartado,
+            "pagina": pagina,
+            "requisito": requisito.strip(),
+            "evidencia": evidencia.strip()
+        })
+
+    return validos
+
+
+# ==========================================================
+# MOSTRAR REQUISITOS CON IA
+# ==========================================================
+
+def mostrar_requisitos_ia(requisitos):
+
+    for numero, (apartado, subcategorias) in enumerate(
+        SECCIONES,
+        start=1
+    ):
+
+        st.subheader(
+            f"{numero}. {apartado}"
+        )
+
+        elementos = [
+            requisito
+            for requisito in requisitos
+            if requisito["apartado"] == numero
+        ]
+
+        if not elementos:
+
+            st.info(
+                "No identificado con evidencia suficiente."
+            )
+
+        for indice, requisito in enumerate(
+            elementos,
+            start=1
+        ):
+
+            with st.expander(
+                f"Requisito {indice} "
+                f"| Página {requisito['pagina']}"
+            ):
+
+                st.write(
+                    requisito["requisito"]
+                )
+
+                st.caption(
+                    "Evidencia del documento:"
+                )
+
+                st.write(
+                    requisito["evidencia"]
+                )
+
+
+# ==========================================================
+# MOSTRAR OBSERVACIONES
+# ==========================================================
+
+def mostrar_observaciones(
+    observaciones,
+    prefijo
+):
+
+    if not observaciones:
+
+        st.info(
+            "No se identificaron posibles observaciones "
+            "con las reglas actuales."
+        )
+
+        return
+
+    for numero, observacion in enumerate(
+        observaciones,
+        start=1
+    ):
+
+        if not isinstance(observacion, dict):
+            continue
+
+        pagina = observacion.get(
+            "pagina",
+            "No identificada"
+        )
+
+        texto = observacion.get(
+            "observacion"
+        )
+
+        if not texto:
+
+            requisito = observacion.get(
+                "requisito",
+                ""
+            )
+
+            problema = observacion.get(
+                "posible_problema",
+                ""
+            )
+
+            fundamento = observacion.get(
+                "fundamento",
+                ""
+            )
+
+            solicitud = observacion.get(
+                "solicitud",
+                ""
+            )
+
+            texto = (
+                "Se formula observación respecto "
+                "del siguiente requisito:\n\n"
+                f"{requisito}\n\n"
+                f"{problema}\n\n"
+                f"{fundamento}\n\n"
+                f"{solicitud}"
+            )
+
+        with st.expander(
+            f"Observación {numero}"
+        ):
+
+            st.write(
+                f"**Página:** {pagina}"
+            )
+
+            st.write(
+                "**Observación:**"
+            )
+
+            st.write(texto)
+
+            descarga = (
+                f"PÁGINA: {pagina}\n\n"
+                f"OBSERVACIÓN:\n{texto}"
+            )
+
+            st.download_button(
+                "Descargar observación",
+                data=descarga.encode("utf-8"),
+                file_name=(
+                    f"{prefijo}_observacion_{numero}.txt"
+                ),
+                mime="text/plain",
+                key=f"{prefijo}_descarga_{numero}"
+            )
+
+
+# ==========================================================
+# AUTENTICACION
 # ==========================================================
 
 def verificar_acceso():
@@ -729,7 +897,9 @@ def verificar_acceso():
 
     st.title("🔐 LICITADOR IA")
 
-    with st.form("formulario_acceso"):
+    with st.form(
+        "formulario_acceso"
+    ):
 
         password = st.text_input(
             "Contraseña",
@@ -747,12 +917,9 @@ def verificar_acceso():
             ""
         )
 
-        if (
+        if correcta and hmac.compare_digest(
+            password,
             correcta
-            and hmac.compare_digest(
-                password,
-                correcta
-            )
         ):
 
             st.session_state.autenticado = True
@@ -762,8 +929,7 @@ def verificar_acceso():
         else:
 
             st.error(
-                "Contraseña incorrecta "
-                "o no configurada."
+                "Contraseña incorrecta o no configurada."
             )
 
     return False
@@ -774,22 +940,47 @@ if not verificar_acceso():
 
 
 # ==========================================================
-# CERRAR SESIÓN
+# BARRA LATERAL
 # ==========================================================
 
 with st.sidebar:
 
-    st.success("Sesión iniciada")
+    st.success(
+        "Sesión iniciada"
+    )
 
-    if st.button("Cerrar sesión"):
+    if st.button(
+        "Cerrar sesión"
+    ):
 
         st.session_state.clear()
 
         st.rerun()
 
+    st.divider()
+
+    st.subheader(
+        "Inteligencia artificial"
+    )
+
+    if st.secrets.get(
+        "GEMINI_API_KEY",
+        ""
+    ):
+
+        st.success(
+            "Clave Gemini configurada"
+        )
+
+    else:
+
+        st.warning(
+            "Clave Gemini no configurada"
+        )
+
 
 # ==========================================================
-# CONEXIÓN SUPABASE
+# SUPABASE
 # ==========================================================
 
 @st.cache_resource
@@ -805,19 +996,23 @@ def conectar_supabase():
 # PANTALLA PRINCIPAL
 # ==========================================================
 
-st.title("📄 LICITADOR IA")
+st.title(
+    "📄 LICITADOR IA"
+)
 
 st.write(
-    "Sistema de lectura y análisis "
-    "de bases de licitaciones públicas"
+    "Sistema de análisis de bases "
+    "de licitaciones públicas"
 )
 
 
 # ==========================================================
-# VERIFICACIÓN OCR
+# ESTADO OCR
 # ==========================================================
 
-st.subheader("Estado del motor OCR")
+st.subheader(
+    "Estado del motor OCR"
+)
 
 try:
 
@@ -872,21 +1067,22 @@ if archivo_pdf is not None:
         pdf_bytes
     ).hexdigest()
 
-    # ======================================================
-    # LIMPIAR RESULTADOS AL CAMBIAR DOCUMENTO
-    # ======================================================
+    claves_resultados = (
+        "texto_extraido",
+        "paginas_extraidas",
+        "requisitos_detectados",
+        "observaciones_detectadas",
+        "requisitos_gemini",
+        "observaciones_gemini"
+    )
 
     if (
-        st.session_state.get("archivo_procesado")
-        != identificador
+        st.session_state.get(
+            "archivo_procesado"
+        ) != identificador
     ):
 
-        for clave in (
-            "texto_extraido",
-            "paginas_extraidas",
-            "requisitos_detectados",
-            "observaciones_detectadas"
-        ):
+        for clave in claves_resultados:
 
             st.session_state.pop(
                 clave,
@@ -912,22 +1108,19 @@ if archivo_pdf is not None:
         mime="application/pdf"
     )
 
+    # ======================================================
+    # LECTURA PDF Y OCR
+    # ======================================================
+
     st.subheader(
         "Lectura automática del PDF"
     )
 
-    # ======================================================
-    # PROCESAMIENTO PDF
-    # ======================================================
+    if st.button(
+        "Analizar PDF"
+    ):
 
-    if st.button("Analizar PDF"):
-
-        for clave in (
-            "texto_extraido",
-            "paginas_extraidas",
-            "requisitos_detectados",
-            "observaciones_detectadas"
-        ):
+        for clave in claves_resultados:
 
             st.session_state.pop(
                 clave,
@@ -937,9 +1130,7 @@ if archivo_pdf is not None:
         paginas = []
 
         digitales = 0
-
         escaneadas = 0
-
         sin_texto = 0
 
         try:
@@ -1004,10 +1195,7 @@ if archivo_pdf is not None:
                                 sin_texto += 1
 
                         paginas.append(
-                            (
-                                numero,
-                                texto
-                            )
+                            (numero, texto)
                         )
 
                         progreso.progress(
@@ -1049,7 +1237,7 @@ if archivo_pdf is not None:
             )
 
     # ======================================================
-    # RESULTADOS DEL PDF
+    # RESULTADOS DEL DOCUMENTO
     # ======================================================
 
     if st.session_state.get(
@@ -1057,6 +1245,10 @@ if archivo_pdf is not None:
     ):
 
         texto = st.session_state.texto_extraido
+
+        paginas = (
+            st.session_state.paginas_extraidas
+        )
 
         st.subheader(
             "Texto extraído"
@@ -1076,13 +1268,13 @@ if archivo_pdf is not None:
         )
 
         # ==================================================
-        # FASE 3: ANALIZADOR DE REQUISITOS
+        # ANALIZADOR DE REQUISITOS CON GEMINI
         # ==================================================
 
         st.divider()
 
         st.header(
-            "FASE 3: ANALIZADOR DE REQUISITOS"
+            "ANALIZADOR DE REQUISITOS"
         )
 
         if st.button(
@@ -1090,19 +1282,69 @@ if archivo_pdf is not None:
         ):
 
             with st.spinner(
-                "Identificando requisitos..."
+                "Analizando requisitos..."
             ):
 
-                st.session_state.requisitos_detectados = (
-                    analizar_requisitos(
-                        st.session_state.paginas_extraidas
-                    )
+                resultados, avisos = (
+                    analizar_requisitos(paginas)
                 )
 
-        if (
-            "requisitos_detectados"
-            in st.session_state
-        ):
+                st.session_state.requisitos_detectados = (
+                    resultados,
+                    avisos
+                )
+
+                clave_gemini = st.secrets.get(
+                    "GEMINI_API_KEY",
+                    ""
+                )
+
+                if clave_gemini:
+
+                    try:
+
+                        previos = preparar_requisitos_previos(
+                            resultados
+                        )
+
+                        resultado_ia = analizar_requisitos_ia(
+                            api_key=clave_gemini,
+                            paginas=paginas,
+                            requisitos_previos=previos
+                        )
+
+                        requisitos_ia = (
+                            validar_requisitos_gemini(
+                                resultado_ia,
+                                paginas
+                            )
+                        )
+
+                        st.session_state.requisitos_gemini = (
+                            requisitos_ia
+                        )
+
+                    except Exception:
+
+                        st.session_state.pop(
+                            "requisitos_gemini",
+                            None
+                        )
+
+                        st.warning(
+                            "Gemini no pudo completar la revisión. "
+                            "Se conservan los resultados "
+                            "del analizador original."
+                        )
+
+                else:
+
+                    st.warning(
+                        "Gemini no está configurado. "
+                        "Se utilizó el analizador original."
+                    )
+
+        if "requisitos_detectados" in st.session_state:
 
             resultados, avisos = (
                 st.session_state.requisitos_detectados
@@ -1113,7 +1355,17 @@ if archivo_pdf is not None:
                 avisos
             )
 
-            # ==================================================
+        if "requisitos_gemini" in st.session_state:
+
+            st.subheader(
+                "Revisión y requisitos adicionales identificados por IA"
+            )
+
+            mostrar_requisitos_ia(
+                st.session_state.requisitos_gemini
+            )
+
+        # ==================================================
         # DETECTOR Y GENERADOR DE OBSERVACIONES
         # ==================================================
 
@@ -1124,130 +1376,105 @@ if archivo_pdf is not None:
         )
 
         if st.button(
-            "Detectar observaciones"
+            "Detectar y generar observaciones"
         ):
 
             with st.spinner(
                 "Analizando posibles observaciones..."
             ):
 
-                observaciones = detectar_observaciones(
-                    st.session_state.paginas_extraidas
+                observaciones_base = (
+                    detectar_observaciones(paginas)
                 )
 
                 st.session_state.observaciones_detectadas = (
-                    observaciones
+                    observaciones_base
                 )
+
+                clave_gemini = st.secrets.get(
+                    "GEMINI_API_KEY",
+                    ""
+                )
+
+                if clave_gemini:
+
+                    try:
+
+                        resultado_ia = detectar_observaciones_ia(
+                            api_key=clave_gemini,
+                            paginas=paginas,
+                            referencias_juridicas=(
+                                "No se han incorporado "
+                                "referencias jurídicas "
+                                "individualmente verificadas. "
+                                "No citar artículos ni "
+                                "resoluciones específicas."
+                            )
+                        )
+
+                        observaciones_ia = (
+                            validar_observaciones_ia(
+                                resultado_ia,
+                                paginas
+                            )
+                        )
+
+                        st.session_state.observaciones_gemini = (
+                            observaciones_ia
+                        )
+
+                    except Exception:
+
+                        st.session_state.pop(
+                            "observaciones_gemini",
+                            None
+                        )
+
+                        st.warning(
+                            "Gemini no pudo completar "
+                            "el análisis. Se conservan "
+                            "las observaciones del "
+                            "detector tradicional."
+                        )
+
+                else:
+
+                    st.warning(
+                        "Gemini no está configurado. "
+                        "Se utilizó el detector tradicional."
+                    )
 
         if "observaciones_detectadas" in st.session_state:
 
-            observaciones = (
-                st.session_state.observaciones_detectadas
+            st.subheader(
+                "Observaciones del detector documental"
             )
 
-            if not observaciones:
+            mostrar_observaciones(
+                st.session_state.observaciones_detectadas,
+                "detector"
+            )
 
-                st.info(
-                    "No se detectaron posibles observaciones "
-                    "con las reglas actuales."
-                )
+        if "observaciones_gemini" in st.session_state:
 
-            else:
+            st.subheader(
+                "Observaciones generadas con inteligencia artificial"
+            )
 
-                for numero, observacion in enumerate(
-                    observaciones,
-                    start=1
-                ):
-
-                    with st.expander(
-                        f"Observación {numero}"
-                    ):
-
-                        # CAMPO 1: PÁGINA
-
-                        pagina = observacion.get(
-                            "pagina",
-                            "No identificada"
-                        )
-
-                        st.write(
-                            f"**Página:** {pagina}"
-                        )
-
-                        # CAMPO 2: OBSERVACIÓN
-
-                        texto_observacion = observacion.get(
-                            "observacion"
-                        )
-
-                        if not texto_observacion:
-
-                            requisito = observacion.get(
-                                "requisito",
-                                ""
-                            )
-
-                            problema = observacion.get(
-                                "posible_problema",
-                                ""
-                            )
-
-                            fundamento = observacion.get(
-                                "fundamento",
-                                ""
-                            )
-
-                            solicitud = observacion.get(
-                                "solicitud",
-                                ""
-                            )
-
-                            texto_observacion = (
-                                f"Se formula observación respecto "
-                                f"del siguiente requisito:\n\n"
-                                f"{requisito}\n\n"
-                                f"{problema}\n\n"
-                                f"{fundamento}\n\n"
-                                f"{solicitud}"
-                            )
-
-                        st.write(
-                            "**Observación:**"
-                        )
-
-                        st.write(
-                            texto_observacion
-                        )
-
-                        # DESCARGAR OBSERVACIÓN
-
-                        contenido_descarga = (
-                            f"PÁGINA: {pagina}\n\n"
-                            f"OBSERVACIÓN:\n"
-                            f"{texto_observacion}"
-                        )
-
-                        st.download_button(
-                            label="Descargar observación",
-                            data=contenido_descarga.encode(
-                                "utf-8"
-                            ),
-                            file_name=(
-                                f"observacion_{numero}.txt"
-                            ),
-                            mime="text/plain",
-                            key=(
-                                f"descargar_observacion_{numero}"
-                            )
-                        )
+            mostrar_observaciones(
+                st.session_state.observaciones_gemini,
+                "gemini"
+            )
 
         st.caption(
             "Las observaciones son preliminares. "
-            "Verificar la Ley N.º 32069, su Reglamento, "
-            "las bases estándar, los criterios aplicables "
-            "del Tribunal y el cronograma del procedimiento "
-            "antes de presentarlas en SEACE 3.0."
+            "Antes de presentarlas en SEACE 3.0 "
+            "deben verificarse la Ley N.º 32069, "
+            "su Reglamento, las bases estándar, "
+            "los criterios jurídicos aplicables "
+            "y el cronograma del procedimiento."
         )
+
         # ==================================================
         # GUARDADO EN SUPABASE
         # ==================================================

@@ -1,8 +1,7 @@
-# ==========================================
+# ==================================================
 # LICITADOR IA
 # DETECTOR Y GENERADOR DE OBSERVACIONES
-# Ley N.º 32069 y su Reglamento
-# ==========================================
+# ==================================================
 
 import re
 import unicodedata
@@ -15,14 +14,14 @@ from fuentes_juridicas import (
 )
 
 
-# ==========================================
+# ==================================================
 # FUENTES NORMATIVAS
-# ==========================================
+# ==================================================
 
 FUENTES_NORMATIVAS = {
     "ley": "Ley N.º 32069",
     "reglamento": "Reglamento de la Ley N.º 32069",
-    "bases": "Bases estándar aplicables",
+    "bases": "Bases estándar aplicables al procedimiento",
     "tribunal": "Tribunal de Contrataciones Públicas",
     "oece": (
         "Organismo Especializado para las "
@@ -31,15 +30,148 @@ FUENTES_NORMATIVAS = {
 }
 
 
-# ==========================================
-# NORMALIZACIÓN DE TEXTO
-# ==========================================
+# ==================================================
+# REGLAS DE DETECCIÓN PRELIMINAR
+# ==================================================
+
+REGLAS = [
+    {
+        "id": "EXP_POSTOR",
+        "tema": "Experiencia del postor",
+        "contextos": [
+            "experiencia del postor",
+            "experiencia en la especialidad",
+            "monto facturado"
+        ],
+        "senales": [
+            "exclusivamente",
+            "unicamente",
+            "solo se acept",
+            "solo se considerar"
+        ],
+        "problema": (
+            "Posible restricción en la forma de acreditar "
+            "la experiencia o en los servicios similares."
+        ),
+        "solicitud": (
+            "Solicitamos precisar la justificación de la "
+            "restricción y evaluar una redacción que admita "
+            "experiencia equivalente conforme a las bases "
+            "estándar aplicables."
+        )
+    },
+    {
+        "id": "PERSONAL",
+        "tema": "Personal clave",
+        "contextos": [
+            "personal clave",
+            "capataz",
+            "conductor",
+            "supervisor",
+            "jefe de servicio"
+        ],
+        "senales": [
+            "exclusivamente",
+            "unicamente",
+            "solo se acept",
+            "experiencia en la entidad"
+        ],
+        "problema": (
+            "Posible exigencia restrictiva en la experiencia "
+            "o calificación del personal clave."
+        ),
+        "solicitud": (
+            "Solicitamos sustentar la necesidad de esta "
+            "condición y aclarar las experiencias o "
+            "acreditaciones equivalentes que serán aceptadas."
+        )
+    },
+    {
+        "id": "EQUIPO",
+        "tema": "Equipamiento o infraestructura estratégica",
+        "contextos": [
+            "equipamiento estrategico",
+            "infraestructura estrategica",
+            "maquinaria",
+            "vehiculos"
+        ],
+        "senales": [
+            "propiedad obligatoria",
+            "de su propiedad",
+            "marca especifica",
+            "marca exclusiva",
+            "exclusivamente"
+        ],
+        "problema": (
+            "Posible limitación de la competencia por la "
+            "forma de disponibilidad o especificación "
+            "del equipamiento."
+        ),
+        "solicitud": (
+            "Solicitamos aclarar si se admiten medios "
+            "alternativos de disponibilidad y justificar "
+            "las características técnicas exigidas."
+        )
+    },
+    {
+        "id": "CONSORCIO",
+        "tema": "Participación en consorcio",
+        "contextos": [
+            "consorcio",
+            "promesa de consorcio",
+            "integrantes del consorcio"
+        ],
+        "senales": [
+            "prohibido",
+            "no se permite",
+            "no se admite",
+            "exclusivamente"
+        ],
+        "problema": (
+            "Posible restricción de participación en "
+            "consorcio que requiere sustento."
+        ),
+        "solicitud": (
+            "Solicitamos precisar la base normativa "
+            "y justificación de la condición aplicable "
+            "a los consorcios."
+        )
+    },
+    {
+        "id": "DOCUMENTOS",
+        "tema": "Documentos de admisión",
+        "contextos": [
+            "documentos para la admision",
+            "documentacion obligatoria",
+            "anexo"
+        ],
+        "senales": [
+            "original obligatorio",
+            "exclusivamente en original",
+            "no se admitiran copias"
+        ],
+        "problema": (
+            "Posible formalidad documental que requiere "
+            "revisión frente a las bases estándar."
+        ),
+        "solicitud": (
+            "Solicitamos aclarar la necesidad de la "
+            "formalidad y su concordancia con las "
+            "bases estándar vigentes."
+        )
+    }
+]
+
+
+# ==================================================
+# NORMALIZACIÓN
+# ==================================================
 
 def normalizar_texto(texto):
 
     texto = unicodedata.normalize(
         "NFD",
-        texto.lower()
+        str(texto).lower()
     )
 
     texto = "".join(
@@ -55,9 +187,65 @@ def normalizar_texto(texto):
     ).strip()
 
 
-# ==========================================
+# ==================================================
+# COMPARAR TEXTOS
+# ==================================================
+
+def comparar_textos(texto_original, texto_referencia):
+
+    if not texto_original or not texto_referencia:
+        return 0.0
+
+    similitud = fuzz.ratio(
+        normalizar_texto(texto_original),
+        normalizar_texto(texto_referencia)
+    )
+
+    return round(similitud / 100, 4)
+
+
+# ==================================================
+# IDENTIFICAR FUENTE JURÍDICA
+# ==================================================
+
+def identificar_fuente(nombre):
+
+    objetivo = normalizar_texto(nombre)
+
+    for clave, descripcion in FUENTES_JURIDICAS.items():
+
+        if objetivo in (
+            normalizar_texto(clave),
+            normalizar_texto(descripcion)
+        ):
+            return descripcion
+
+    for clave, descripcion in FUENTES_NORMATIVAS.items():
+
+        if objetivo in (
+            normalizar_texto(clave),
+            normalizar_texto(descripcion)
+        ):
+            return descripcion
+
+    return None
+
+
+# ==================================================
+# COMPROBAR REFERENCIA
+# ==================================================
+
+def comprobar_referencia(referencia):
+
+    if not isinstance(referencia, dict):
+        return False
+
+    return validar_referencia(referencia)
+
+
+# ==================================================
 # CREAR OBSERVACIÓN
-# ==========================================
+# ==================================================
 
 def crear_observacion(
     requisito,
@@ -65,10 +253,12 @@ def crear_observacion(
     posible_problema,
     fundamento,
     solicitud,
-    referencia_verificada=None
+    referencia_verificada=None,
+    tema="General"
 ):
 
     return {
+        "tema": tema,
         "requisito": requisito,
         "pagina": pagina,
         "posible_problema": posible_problema,
@@ -79,133 +269,215 @@ def crear_observacion(
     }
 
 
-# ==========================================
-# COMPROBAR REFERENCIAS JURÍDICAS
-# ==========================================
+# ==================================================
+# PREPARAR PÁGINAS
+# ==================================================
 
-def comprobar_referencia(referencia):
+def preparar_paginas(documento):
 
-    if not isinstance(referencia, dict):
-        return False
+    if isinstance(documento, str):
 
-    return validar_referencia(referencia)
+        partes = re.split(
+            r"--- PÁGINA (\d+)(?: \(OCR\))? ---",
+            documento
+        )
 
+        if len(partes) > 1:
 
-# ==========================================
-# IDENTIFICAR FUENTE JURÍDICA
-# ==========================================
+            return [
+                (int(partes[i]), partes[i + 1])
+                for i in range(1, len(partes), 2)
+            ]
 
-def identificar_fuente(nombre):
+        return [(1, documento)]
 
-    nombre_normalizado = normalizar_texto(nombre)
+    if isinstance(documento, (list, tuple)):
 
-    for clave, descripcion in FUENTES_JURIDICAS.items():
+        paginas = []
 
-        if normalizar_texto(clave) == nombre_normalizado:
-            return descripcion
+        for item in documento:
 
-        if normalizar_texto(descripcion) == nombre_normalizado:
-            return descripcion
+            if (
+                isinstance(item, (list, tuple))
+                and len(item) == 2
+                and isinstance(item[0], int)
+                and isinstance(item[1], str)
+            ):
+                paginas.append(
+                    (item[0], item[1])
+                )
 
-    return None
+        return paginas
 
-
-# ==========================================
-# COMPARAR TEXTOS
-# ==========================================
-
-def comparar_textos(texto_original, texto_referencia):
-
-    if not texto_original or not texto_referencia:
-        return 0.0
-
-    original = normalizar_texto(texto_original)
-
-    referencia = normalizar_texto(texto_referencia)
-
-    similitud = fuzz.ratio(
-        original,
-        referencia
-    )
-
-    return round(
-        similitud / 100,
-        4
-    )
+    return []
 
 
-# ==========================================
-# GENERAR BORRADOR DE OBSERVACIÓN
-# ==========================================
+# ==================================================
+# EXTRAER FRAGMENTOS CORTOS
+# ==================================================
+
+def fragmentos_pagina(texto):
+
+    lineas = [
+        linea.strip()
+        for linea in texto.splitlines()
+        if linea.strip()
+    ]
+
+    for indice in range(len(lineas)):
+
+        bloque = " ".join(
+            lineas[indice:indice + 3]
+        )
+
+        if 25 <= len(bloque) <= 700:
+            yield bloque
+
+
+# ==================================================
+# DETECTOR AUTOMÁTICO DE OBSERVACIONES
+# ==================================================
+
+def detectar_observaciones(
+    documento,
+    max_resultados=30
+):
+
+    paginas = preparar_paginas(documento)
+
+    encontrados = []
+    vistos = set()
+
+    for pagina, texto in paginas:
+
+        for fragmento in fragmentos_pagina(texto):
+
+            normal = normalizar_texto(fragmento)
+
+            for regla in REGLAS:
+
+                contexto_detectado = any(
+                    contexto in normal
+                    for contexto in regla["contextos"]
+                )
+
+                if not contexto_detectado:
+                    continue
+
+                senales = [
+                    senal
+                    for senal in regla["senales"]
+                    if senal in normal
+                ]
+
+                if not senales:
+                    continue
+
+                clave = (
+                    pagina,
+                    regla["id"],
+                    normal
+                )
+
+                if clave in vistos:
+                    continue
+
+                vistos.add(clave)
+
+                fundamento = (
+                    "Indicio textual: "
+                    + ", ".join(senales)
+                    + ". Verificar con las bases estándar, "
+                    "la Ley N.º 32069 y el Reglamento "
+                    "aplicables a la fecha del procedimiento."
+                )
+
+                observacion = crear_observacion(
+                    requisito=fragmento,
+                    pagina=pagina,
+                    posible_problema=regla["problema"],
+                    fundamento=fundamento,
+                    solicitud=regla["solicitud"],
+                    tema=regla["tema"]
+                )
+
+                encontrados.append(observacion)
+
+                if len(encontrados) >= max_resultados:
+                    return encontrados
+
+    return encontrados
+
+
+# ==================================================
+# GENERADOR DE BORRADORES
+# ==================================================
 
 def generar_borrador(observacion):
 
-    requisito = observacion.get(
-        "requisito", ""
-    )
+    if not isinstance(observacion, dict):
 
-    pagina = observacion.get(
-        "pagina", "No identificada"
-    )
+        raise ValueError(
+            "La observación debe ser un diccionario."
+        )
 
-    problema = observacion.get(
-        "posible_problema", ""
-    )
+    texto = (
+        "BORRADOR DE OBSERVACIÓN A LAS BASES\n\n"
 
-    fundamento = observacion.get(
-        "fundamento", ""
-    )
+        f"Tema: {observacion.get('tema', 'General')}\n"
 
-    solicitud = observacion.get(
-        "solicitud", ""
+        f"Página del PDF: "
+        f"{observacion.get('pagina', 'No identificada')}\n\n"
+
+        "1. TEXTO OBSERVADO\n"
+        f"{observacion.get('requisito', '')}\n\n"
+
+        "2. POSIBLE PROBLEMA\n"
+        f"{observacion.get('posible_problema', '')}\n\n"
+
+        "3. FUNDAMENTO PARA REVISIÓN\n"
+        f"{observacion.get('fundamento', '')}\n\n"
+
+        "4. SOLICITUD PROPUESTA\n"
+        f"{observacion.get('solicitud', '')}\n\n"
     )
 
     referencia = observacion.get(
         "referencia_verificada"
     )
 
-    texto = (
-        "OBSERVACIÓN A LAS BASES\n\n"
-
-        f"1. REQUISITO OBSERVADO\n"
-        f"{requisito}\n\n"
-
-        f"2. UBICACIÓN EN LAS BASES\n"
-        f"Página: {pagina}\n\n"
-
-        f"3. POSIBLE PROBLEMA IDENTIFICADO\n"
-        f"{problema}\n\n"
-
-        f"4. FUNDAMENTO\n"
-        f"{fundamento}\n\n"
-
-        f"5. SOLICITUD A LA ENTIDAD\n"
-        f"{solicitud}\n\n"
-    )
-
     if comprobar_referencia(referencia):
 
         texto += (
-            "6. REFERENCIA JURÍDICA\n"
+            "5. REFERENCIA PROPORCIONADA\n"
+
+            "Pendiente de confirmación externa.\n"
+
             f"Organismo: {referencia['organismo']}\n"
+
             f"Número: {referencia['numero']}\n"
+
             f"Fecha: {referencia['fecha']}\n"
-            f"Fuente oficial: {referencia['fuente_oficial']}\n"
+
+            f"Fuente: {referencia['fuente_oficial']}\n"
+
             f"Criterio: {referencia['criterio']}\n\n"
         )
 
     else:
 
         texto += (
-            "6. REFERENCIA JURÍDICA\n"
-            "Pendiente de verificación documental.\n\n"
+            "5. REFERENCIA JURÍDICA\n"
+            "Pendiente de verificación "
+            "en fuente oficial.\n\n"
         )
 
     texto += (
-        "ESTADO: BORRADOR PARA REVISIÓN JURÍDICA.\n"
-        "La posible irregularidad y la aplicabilidad "
-        "de las normas deben verificarse antes "
-        "de presentar la observación."
+        "ESTADO: BORRADOR.\n"
+        "No presentar sin verificar la normativa vigente, "
+        "la pertinencia de la observación, "
+        "la etapa del procedimiento "
+        "y la evidencia original."
     )
 
     return texto

@@ -1,1 +1,30 @@
+name: Sincronizacion automatica SEACE 3.0
 
+on:
+  schedule:
+    # Se ejecuta automáticamente cada 6 horas (hora UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sincronizar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias necesarias
+        run: |
+          pip install requests beautifulsoup4 supabase
+
+      - name: Ejecutar sincronizacion SEACE 3.0
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: python seace_sync.py

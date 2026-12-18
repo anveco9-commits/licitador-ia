@@ -8,3 +8,5 @@ scikit-learn
 rapidfuzz
 Pillow
 google-genai
+requests
+beautifulsoup4

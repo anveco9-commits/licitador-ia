@@ -11,6 +11,7 @@ from supabase import create_client
 from seace_client import SeaceClient, determinar_etapa_vigente
 
 CARPETA_DESCARGAS = Path("descargas_seace")
+BUCKET_DOCUMENTOS = "documentos-seace"
 TIMEOUT_DESCARGA = 60
 REINTENTOS_DESCARGA = 3
 
@@ -73,7 +74,37 @@ def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
     return False
 
 
-def _guardar_documento_sin_duplicar(sb, codigo: str, doc: dict, descargado: bool, ruta_local: str):
+def subir_pdf_a_storage(sb, codigo: str, ruta_local: Path, nombre_seguro: str) -> str:
+    """
+    Sube el PDF descargado a Supabase Storage y devuelve la ruta interna
+    (storage_path) o cadena vacía si falla.
+    """
+    try:
+        contenido = ruta_local.read_bytes()
+        storage_path = f"{codigo}/{nombre_seguro}"
+        bucket = sb.storage.from_(BUCKET_DOCUMENTOS)
+
+        try:
+            bucket.upload(
+                storage_path,
+                contenido,
+                {"content-type": "application/pdf", "upsert": "true"},
+            )
+        except Exception:
+            bucket.update(
+                storage_path,
+                contenido,
+                {"content-type": "application/pdf"},
+            )
+
+        return storage_path
+    except Exception:
+        return ""
+
+
+def _guardar_documento_sin_duplicar(
+    sb, codigo: str, doc: dict, descargado: bool, ruta_local: str, storage_path: str
+):
     existentes = (
         sb.table("documentos_seace")
         .select("id")
@@ -92,6 +123,7 @@ def _guardar_documento_sin_duplicar(sb, codigo: str, doc: dict, descargado: bool
         "url_documento": doc["url_documento"],
         "descargado": descargado,
         "ruta_local": ruta_local,
+        "storage_path": storage_path,
         "fecha_descarga": datetime.now().isoformat() if descargado else None,
     }
 
@@ -149,6 +181,7 @@ def sincronizar_seace(
         "encontrados": len(procesos),
         "guardados": 0,
         "documentos_descargados": 0,
+        "documentos_en_storage": 0,
         "alertas_creadas": 0,
     }
 
@@ -204,6 +237,7 @@ def sincronizar_seace(
         for doc in docs:
             descargado = False
             ruta_local = ""
+            storage_path = ""
 
             if descargar_documentos and doc["url_documento"].lower().split("?")[0].endswith(".pdf"):
                 nombre_seguro = _nombre_archivo_seguro(codigo, doc["nombre_archivo"])
@@ -213,7 +247,13 @@ def sincronizar_seace(
                     ruta_local = str(ruta)
                     resumen["documentos_descargados"] += 1
 
-            _guardar_documento_sin_duplicar(sb, codigo, doc, descargado, ruta_local)
+                    storage_path = subir_pdf_a_storage(sb, codigo, ruta, nombre_seguro)
+                    if storage_path:
+                        resumen["documentos_en_storage"] += 1
+
+            _guardar_documento_sin_duplicar(
+                sb, codigo, doc, descargado, ruta_local, storage_path
+            )
 
         if etapa_abierta and vigente and "consulta" in vigente["etapa"].lower():
             fecha_fin_iso = vigente["fecha_fin"].isoformat() if vigente["fecha_fin"] else None
@@ -229,20 +269,28 @@ def sincronizar_seace(
 
 def obtener_pdfs_para_analisis(codigo_procedimiento: str):
     """
-    Devuelve las rutas locales de los PDFs ya descargados de un procedimiento,
-    listas para conectarlas al OCR y al analizador existente en el Paso 4.
+    Devuelve las rutas locales de los PDFs ya descargados de un procedimiento.
+    Si el archivo no está localmente (porque lo descargó GitHub Actions),
+    permite en el Paso 4 recuperarlo desde Supabase Storage.
     """
     sb = obtener_supabase()
     filas = (
         sb.table("documentos_seace")
-        .select("ruta_local, nombre_archivo, descargado")
+        .select("ruta_local, storage_path, nombre_archivo, descargado")
         .eq("codigo_procedimiento", codigo_procedimiento)
         .eq("descargado", True)
         .execute()
         .data
         or []
     )
-    return [f["ruta_local"] for f in filas if f.get("ruta_local") and Path(f["ruta_local"]).exists()]
+    return [
+        {
+            "ruta_local": f.get("ruta_local", ""),
+            "storage_path": f.get("storage_path", ""),
+            "nombre_archivo": f.get("nombre_archivo", ""),
+        }
+        for f in filas
+    ]
 
 
 if __name__ == "__main__":

@@ -23,11 +23,8 @@ HEADERS_BASE = {
     "Accept-Language": "es-PE,es;q=0.9,en;q=0.8",
 }
 
-# Objetos donde puede aparecer el mantenimiento vial y la mano de obra
 OBJETOS_VIA = ["Servicio", "Obra"]
 
-# Términos de búsqueda para cubrir rutinario, periódico, caminos,
-# carreteras, conservación vial y mano de obra
 TERMINOS_BUSQUEDA_VIA = [
     "mantenimiento rutinario",
     "mantenimiento periodico",
@@ -87,11 +84,6 @@ def _seleccionar_opcion(select_tag, posibles_textos):
 
 
 def es_mantenimiento_vial(descripcion: str) -> bool:
-    """
-    Valida que la descripción corresponda a mantenimiento de caminos/carreteras
-    (pavimentadas o no) o mano de obra para dichos servicios.
-    Si la descripción viene vacía, no descarta el registro para no perder coincidencias.
-    """
     if not descripcion:
         return True
 
@@ -121,9 +113,25 @@ def es_mantenimiento_vial(descripcion: str) -> bool:
         "servicio de conservacion",
     )
 
-    tiene_vial = any(t in texto for t in terminos_viales)
-    tiene_accion = any(t in texto for t in terminos_accion)
-    return tiene_vial and tiene_accion
+    return any(t in texto for t in terminos_viales) and any(t in texto for t in terminos_accion)
+
+
+def _extraer_codigo_procedimiento(textos):
+    """
+    Detecta codigos de procedimiento de SEACE con reglas mas flexibles
+    para admitir '/', parentesis, guiones multiples o formatos como MTC/20.
+    """
+    for t in textos:
+        limpio = _limpiar_texto(t)
+        if not limpio:
+            continue
+        # Patron mas flexible: al menos dos segmentos separados por guion y un anio de 4 digitos
+        if re.search(r"[A-Za-z0-9/()_.]+(?:-[A-Za-z0-9/()_.]+)+-\d{4}(?:-[A-Za-z0-9/()_.]+)*", limpio):
+            return limpio
+        if re.search(r"\b\d{4}\b", limpio) and "-" in limpio and len(limpio) <= 120:
+            if any(ch.isalpha() for ch in limpio) and any(ch.isdigit() for ch in limpio):
+                return limpio
+    return ""
 
 
 class SeaceClient:
@@ -138,6 +146,7 @@ class SeaceClient:
             }
         self.view_state = None
         self.form_id = None
+        self.ultimo_html_respuesta = ""
 
     def abrir_buscador(self):
         headers_extra = {
@@ -148,6 +157,7 @@ class SeaceClient:
         }
         resp = self.sesion.get(SEACE_BUSCADOR, headers=headers_extra, timeout=40)
         resp.raise_for_status()
+        self.ultimo_html_respuesta = resp.text
         sopa = BeautifulSoup(resp.text, "html.parser")
 
         vs = sopa.find("input", {"name": "javax.faces.ViewState"})
@@ -249,6 +259,7 @@ class SeaceClient:
             timeout=60,
         )
         resp.raise_for_status()
+        self.ultimo_html_respuesta = resp.text
         return self._parsear_tabla_resultados(resp.text, solo_convocatoria=solo_convocatoria)
 
     def buscar_mantenimiento_vial(
@@ -258,11 +269,6 @@ class SeaceClient:
         estado: str = "Convocatoria",
         pausa_entre_consultas: float = 1.0,
     ):
-        """
-        Ejecuta búsquedas combinadas (Servicio y Obra) con todos los términos
-        viales y de mano de obra, deduplicando por código de procedimiento
-        y filtrando por pertinencia vial.
-        """
         resultados_unicos = {}
 
         for objeto in OBJETOS_VIA:
@@ -275,6 +281,10 @@ class SeaceClient:
                         objeto=objeto,
                         estado=estado,
                         solo_convocatoria=True,
+                    )
+                    print(
+                        f"[DIAGNOSTICO] objeto={objeto} termino='{termino}' "
+                        f"resultados_parciales={len(parciales)}"
                     )
                     for p in parciales:
                         desc = p.get("descripcion", "")
@@ -298,51 +308,58 @@ class SeaceClient:
         sopa = BeautifulSoup(html, "html.parser")
         resultados = []
 
-        for tabla in sopa.find_all("table"):
-            encabezados = [_normalizar_texto(th.get_text()) for th in tabla.find_all("th")]
-            if not encabezados:
-                continue
-            if not any(
-                ("procedimiento" in h or "entidad" in h or "descrip" in h or "objeto" in h)
-                for h in encabezados
-            ):
+        tablas = sopa.find_all("table")
+        filas_analizadas = 0
+        filas_con_codigo = 0
+
+        for tabla in tablas:
+            filas = tabla.find_all("tr")
+            if len(filas) <= 1:
                 continue
 
-            for fila in tabla.find_all("tr"):
+            for fila in filas:
                 celdas = fila.find_all("td")
                 if not celdas:
                     continue
+
+                filas_analizadas += 1
                 textos = [_limpiar_texto(td.get_text()) for td in celdas]
-                if len(textos) < 3:
+                if len(textos) < 2:
                     continue
 
-                codigo = ""
-                for t in textos:
-                    m = re.search(r"[A-Z0-9]+-[A-Z0-9]+-\d{4}-[A-Z0-9]+-\d+", t)
-                    if m:
-                        codigo = m.group(0)
-                        break
+                codigo = _extraer_codigo_procedimiento(textos)
                 if not codigo:
                     continue
 
+                filas_con_codigo += 1
+
+                estado_fila = ""
                 entidad_fila = ""
                 descripcion_fila = ""
-                estado_fila = ""
 
-                for idx, h in enumerate(encabezados):
-                    if idx >= len(textos):
-                        continue
-                    if "entidad" in h or "contratante" in h:
-                        entidad_fila = textos[idx]
-                    elif "descrip" in h or "objeto" in h:
-                        descripcion_fila = textos[idx]
-                    elif "estado" in h:
-                        estado_fila = textos[idx]
+                for t in textos:
+                    tn = _normalizar_texto(t)
+                    if "convocatoria" in tn or "registro de participantes" in tn:
+                        estado_fila = t
+                    if (
+                        "gobierno" in tn
+                        or "municipalidad" in tn
+                        or "ministerio" in tn
+                        or "regional" in tn
+                        or "unidad ejecutora" in tn
+                        or "provias" in tn
+                        or "sencico" in tn
+                        or "entidad" in tn
+                    ) and len(t) > len(entidad_fila):
+                        entidad_fila = t
 
-                if not entidad_fila and len(textos) > 1:
-                    entidad_fila = textos[1]
-                if not descripcion_fila and len(textos) > 2:
-                    descripcion_fila = textos[2]
+                # Descripcion: celda mas larga que no sea codigo ni estado ni entidad
+                candidatas_desc = [
+                    t for t in textos
+                    if t != codigo and t != entidad_fila and t != estado_fila and len(t) > 12
+                ]
+                if candidatas_desc:
+                    descripcion_fila = max(candidatas_desc, key=len)
 
                 if solo_convocatoria and estado_fila and "convocatoria" not in estado_fila.lower():
                     continue
@@ -350,9 +367,15 @@ class SeaceClient:
                 url_proceso = ""
                 for a in fila.find_all("a", href=True):
                     href = a["href"]
-                    if "javascript" not in href.lower():
+                    if "javascript" not in href.lower() and href.strip() != "#":
                         url_proceso = urljoin(SEACE_BASE, href)
                         break
+
+                # Si no se detecto descripcion/entidad por cabecera, asignar por posicion
+                if not entidad_fila and len(textos) > 1:
+                    entidad_fila = textos[1]
+                if not descripcion_fila and len(textos) > 2:
+                    descripcion_fila = textos[2]
 
                 resultados.append(
                     {
@@ -363,27 +386,46 @@ class SeaceClient:
                         "url_proceso": url_proceso,
                     }
                 )
+
+        print(
+            f"[DIAGNOSTICO PARSER] tablas={len(tablas)}, "
+            f"filas_analizadas={filas_analizadas}, "
+            f"filas_con_codigo={filas_con_codigo}, "
+            f"resultados_validos={len(resultados)}"
+        )
+        if not resultados:
+            texto_norm = _normalizar_texto(sopa.get_text(" ", strip=True)[:2000])
+            print(f"[DIAGNOSTICO PARSER] extracto HTML: {texto_norm[:300]}")
+
         return resultados
 
     def obtener_cronograma(self, html_detalle: str):
         sopa = BeautifulSoup(html_detalle, "html.parser")
         cronograma = []
         for tabla in sopa.find_all("table"):
-            encabezados = [_normalizar_texto(th.get_text()) for th in tabla.find_all("th")]
-            if not any("etapa" in h for h in encabezados):
-                continue
-            if not any("fecha" in h for h in encabezados):
+            filas = tabla.find_all("tr")
+            if len(filas) < 2:
                 continue
 
-            for fila in tabla.find_all("tr"):
+            for fila in filas:
                 celdas = fila.find_all("td")
                 if len(celdas) < 3:
                     continue
                 etapa = _limpiar_texto(celdas[0].get_text())
                 ini_txt = _limpiar_texto(celdas[1].get_text())
                 fin_txt = _limpiar_texto(celdas[2].get_text())
-                if not etapa:
+
+                etapa_norm = _normalizar_texto(etapa)
+                if not any(k in etapa_norm for k in [
+                    "convocatoria", "registro", "consulta", "observacion",
+                    "absolucion", "integracion", "presentacion", "calificacion",
+                    "evaluacion", "buena pro", "contrato"
+                ]):
                     continue
+
+                if not (_parsear_fecha_seace(ini_txt) or _parsear_fecha_seace(fin_txt)):
+                    continue
+
                 cronograma.append(
                     {
                         "etapa": etapa,

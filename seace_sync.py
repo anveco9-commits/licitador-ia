@@ -1,5 +1,6 @@
 # seace_sync.py
 import os
+import random
 import re
 import time
 from datetime import datetime
@@ -15,23 +16,36 @@ BUCKET_DOCUMENTOS = "documentos-seace"
 TIMEOUT_DESCARGA = 60
 REINTENTOS_DESCARGA = 3
 
+FUENTES_PROXIES = [
+    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
+    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
+    "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
+    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
+]
+
 
 def _obtener_credenciales_supabase():
-    url = os.environ.get("SUPABASE_URL", "").strip()
-    key = os.environ.get("SUPABASE_KEY", "").strip()
+    url = os.environ.get("SUPABASE_URL", "").strip().strip('"').strip("'").rstrip("/")
+    key = os.environ.get("SUPABASE_KEY", "").strip().strip('"').strip("'")
 
     if not url or not key:
         try:
             import streamlit as st
-            url = url or str(st.secrets.get("SUPABASE_URL", "")).strip()
-            key = key or str(st.secrets.get("SUPABASE_KEY", "")).strip()
+            url = url or str(st.secrets.get("SUPABASE_URL", "")).strip().strip('"').strip("'").rstrip("/")
+            key = key or str(st.secrets.get("SUPABASE_KEY", "")).strip().strip('"').strip("'")
         except Exception:
             pass
 
     if not url or not key:
         raise RuntimeError(
-            "Faltan SUPABASE_URL o SUPABASE_KEY en variables de entorno o en Streamlit Secrets."
+            "ERROR DE CONFIGURACION: Faltan SUPABASE_URL o SUPABASE_KEY en variables de entorno o Secrets."
         )
+
+    if not url.startswith("https://") or ".supabase.co" not in url:
+        raise RuntimeError(
+            f"ERROR DE CONFIGURACION: SUPABASE_URL invalida. Longitud: {len(url)}."
+        )
+
     return url, key
 
 
@@ -48,7 +62,57 @@ def _nombre_archivo_seguro(codigo: str, nombre_original: str) -> str:
     return f"{codigo}_{base}"[:180]
 
 
-def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
+def obtener_lista_proxies():
+    proxies = set()
+    patron = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}$")
+
+    for url in FUENTES_PROXIES:
+        try:
+            resp = requests.get(url, timeout=15)
+            if resp.status_code != 200:
+                continue
+            for linea in resp.text.splitlines():
+                linea = linea.strip()
+                if patron.match(linea):
+                    proxies.add(f"http://{linea}")
+        except Exception:
+            continue
+
+    lista = list(proxies)
+    random.shuffle(lista)
+    return lista
+
+
+def obtener_cliente_con_proxy(max_intentos: int = 20):
+    proxy_fijo = os.environ.get("SEACE_PROXY_URL", "").strip()
+    if proxy_fijo:
+        try:
+            cliente = SeaceClient(proxy_url=proxy_fijo)
+            cliente.abrir_buscador()
+            print("Usando proxy fijo configurado en SEACE_PROXY_URL.")
+            return cliente, proxy_fijo
+        except Exception as e:
+            print(f"Proxy fijo fallo: {e}. Se intentara con lista gratuita.")
+
+    proxies = obtener_lista_proxies()
+    print(f"Proxies gratuitos cargados: {len(proxies)}")
+
+    for idx, proxy_url in enumerate(proxies[:max_intentos], start=1):
+        try:
+            cliente = SeaceClient(proxy_url=proxy_url)
+            cliente.abrir_buscador()
+            print(f"Proxy funcional #{idx}: {proxy_url}")
+            return cliente, proxy_url
+        except Exception:
+            continue
+
+    print("No se encontro proxy funcional en la lista. Intentando conexion directa...")
+    cliente_directo = SeaceClient()
+    cliente_directo.abrir_buscador()
+    return cliente_directo, None
+
+
+def descargar_pdf_con_reintentos(url: str, ruta_destino: Path, proxy_url: str = None) -> bool:
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -57,10 +121,16 @@ def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
         ),
         "Accept": "application/pdf,application/octet-stream,*/*",
     }
+    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
 
     for intento in range(1, REINTENTOS_DESCARGA + 1):
         try:
-            resp = requests.get(url, headers=headers, timeout=TIMEOUT_DESCARGA)
+            resp = requests.get(
+                url,
+                headers=headers,
+                proxies=proxies,
+                timeout=TIMEOUT_DESCARGA,
+            )
             if resp.status_code == 200 and resp.content.startswith(b"%PDF"):
                 ruta_destino.parent.mkdir(parents=True, exist_ok=True)
                 ruta_destino.write_bytes(resp.content)
@@ -75,10 +145,6 @@ def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
 
 
 def subir_pdf_a_storage(sb, codigo: str, ruta_local: Path, nombre_seguro: str) -> str:
-    """
-    Sube el PDF descargado a Supabase Storage y devuelve la ruta interna
-    (storage_path) o cadena vacía si falla.
-    """
     try:
         contenido = ruta_local.read_bytes()
         storage_path = f"{codigo}/{nombre_seguro}"
@@ -161,21 +227,33 @@ def _registrar_alerta_sin_duplicar(sb, codigo: str, etapa: str, fecha_fin_iso: s
 def sincronizar_seace(
     anio: str = None,
     entidad: str = "",
-    descripcion: str = "mantenimiento rutinario caminos",
-    objeto: str = "Servicio",
     descargar_documentos: bool = True,
 ):
+    """
+    Busca automaticamente en SEACE 3.0 procesos en convocatoria de
+    mantenimiento rutinario y periodico de caminos/carreteras (pavimentadas
+    y no pavimentadas) y mano de obra para dichos servicios, en todas las
+    entidades del pais.
+    """
     sb = obtener_supabase()
-    cliente = SeaceClient()
+    cliente, proxy_actual = obtener_cliente_con_proxy()
 
-    procesos = cliente.buscar_procesos(
-        anio=anio,
-        entidad=entidad,
-        descripcion=descripcion,
-        objeto=objeto,
-        estado="Convocatoria",
-        solo_convocatoria=True,
-    )
+    procesos = []
+    for intento in range(1, 4):
+        try:
+            procesos = cliente.buscar_mantenimiento_vial(
+                anio=anio,
+                entidad=entidad,
+                estado="Convocatoria",
+                pausa_entre_consultas=1.0,
+            )
+            break
+        except Exception as e:
+            print(f"Error en busqueda vial (intento {intento}/3): {e}")
+            if intento < 3:
+                cliente, proxy_actual = obtener_cliente_con_proxy()
+            else:
+                raise
 
     resumen = {
         "encontrados": len(procesos),
@@ -187,6 +265,7 @@ def sincronizar_seace(
 
     for p in procesos:
         codigo = p["codigo_procedimiento"]
+        objeto_proceso = p.get("objeto", "Servicio")
 
         html_detalle = ""
         if p.get("url_proceso"):
@@ -206,7 +285,7 @@ def sincronizar_seace(
             {
                 "codigo_procedimiento": codigo,
                 "entidad": p.get("entidad", ""),
-                "objeto": objeto,
+                "objeto": objeto_proceso,
                 "descripcion": p.get("descripcion", ""),
                 "estado": p.get("estado", "Convocatoria"),
                 "version_seace": "Seace 3",
@@ -242,7 +321,7 @@ def sincronizar_seace(
             if descargar_documentos and doc["url_documento"].lower().split("?")[0].endswith(".pdf"):
                 nombre_seguro = _nombre_archivo_seguro(codigo, doc["nombre_archivo"])
                 ruta = CARPETA_DESCARGAS / nombre_seguro
-                if descargar_pdf_con_reintentos(doc["url_documento"], ruta):
+                if descargar_pdf_con_reintentos(doc["url_documento"], ruta, proxy_url=proxy_actual):
                     descargado = True
                     ruta_local = str(ruta)
                     resumen["documentos_descargados"] += 1
@@ -255,24 +334,21 @@ def sincronizar_seace(
                 sb, codigo, doc, descargado, ruta_local, storage_path
             )
 
-        if etapa_abierta and vigente and "consulta" in vigente["etapa"].lower():
-            fecha_fin_iso = vigente["fecha_fin"].isoformat() if vigente["fecha_fin"] else None
-            mensaje = (
-                f"Etapa abierta para {codigo}: {vigente['etapa']} "
-                f"hasta {vigente['fecha_fin_texto']}"
-            )
-            _registrar_alerta_sin_duplicar(sb, codigo, vigente["etapa"], fecha_fin_iso, mensaje)
-            resumen["alertas_creadas"] += 1
+        if etapa_abierta and vigente:
+            etapa_norm = vigente["etapa"].lower()
+            if "consulta" in etapa_norm or "observacion" in etapa_norm:
+                fecha_fin_iso = vigente["fecha_fin"].isoformat() if vigente["fecha_fin"] else None
+                mensaje = (
+                    f"Etapa abierta para {codigo}: {vigente['etapa']} "
+                    f"hasta {vigente['fecha_fin_texto']}"
+                )
+                _registrar_alerta_sin_duplicar(sb, codigo, vigente["etapa"], fecha_fin_iso, mensaje)
+                resumen["alertas_creadas"] += 1
 
     return resumen
 
 
 def obtener_pdfs_para_analisis(codigo_procedimiento: str):
-    """
-    Devuelve las rutas locales de los PDFs ya descargados de un procedimiento.
-    Si el archivo no está localmente (porque lo descargó GitHub Actions),
-    permite en el Paso 4 recuperarlo desde Supabase Storage.
-    """
     sb = obtener_supabase()
     filas = (
         sb.table("documentos_seace")

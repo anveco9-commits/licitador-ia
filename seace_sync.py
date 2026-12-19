@@ -1,4 +1,5 @@
 # seace_sync.py
+import asyncio
 import os
 import re
 import time
@@ -28,14 +29,12 @@ TERMINOS_BUSQUEDA_VIA = [
     "mano de obra carreteras",
 ]
 
-
 def _normalizar_texto(valor: str) -> str:
     if not valor:
         return ""
     texto = unicodedata.normalize("NFKD", valor)
     texto = "".join(c for c in texto if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", texto).strip().lower()
-
 
 def es_mantenimiento_vial(descripcion: str) -> bool:
     if not descripcion:
@@ -54,7 +53,6 @@ def es_mantenimiento_vial(descripcion: str) -> bool:
         t in texto for t in terminos_accion
     )
 
-
 def _obtener_credenciales_supabase():
     url = os.environ.get("SUPABASE_URL", "").strip().strip('"').strip("'").rstrip("/")
     key = os.environ.get("SUPABASE_KEY", "").strip().strip('"').strip("'")
@@ -62,11 +60,9 @@ def _obtener_credenciales_supabase():
         raise RuntimeError("Faltan SUPABASE_URL o SUPABASE_KEY.")
     return url, key
 
-
 def obtener_supabase():
     url, key = _obtener_credenciales_supabase()
     return create_client(url, key)
-
 
 def _nombre_archivo_seguro(codigo: str, nombre_original: str) -> str:
     base = Path(nombre_original or "documento.pdf").name
@@ -74,7 +70,6 @@ def _nombre_archivo_seguro(codigo: str, nombre_original: str) -> str:
     if not base.lower().endswith(".pdf"):
         base = f"{base}.pdf"
     return f"{codigo}_{base}"[:180]
-
 
 def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -91,7 +86,6 @@ def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
             time.sleep(2 * intento)
     return False
 
-
 def subir_pdf_a_storage(sb, codigo: str, ruta_local: Path, nombre_seguro: str) -> str:
     try:
         contenido = ruta_local.read_bytes()
@@ -104,7 +98,6 @@ def subir_pdf_a_storage(sb, codigo: str, ruta_local: Path, nombre_seguro: str) -
         return storage_path
     except Exception:
         return ""
-
 
 def _guardar_documento_sin_duplicar(sb, codigo, doc, descargado, ruta_local, storage_path):
     existentes = (
@@ -132,7 +125,6 @@ def _guardar_documento_sin_duplicar(sb, codigo, doc, descargado, ruta_local, sto
     else:
         sb.table("documentos_seace").insert(payload).execute()
 
-
 def _registrar_alerta_sin_duplicar(sb, codigo, etapa, fecha_fin_iso, mensaje):
     existentes = (
         sb.table("alertas_proveedor")
@@ -154,41 +146,33 @@ def _registrar_alerta_sin_duplicar(sb, codigo, etapa, fecha_fin_iso, mensaje):
             "atendida": False,
         }).execute()
 
-
-def sincronizar_seace(anio=None, entidad="", descargar_documentos=True):
-    sb = obtener_supabase()
-    cliente = SeaceClient(headless=True)
-
+async def _sincronizar_async(sb, cliente):
     resultados_unicos = {}
-
-    try:
-        for objeto in OBJETOS_VIA:
-            for termino in TERMINOS_BUSQUEDA_VIA:
-                try:
-                    parciales = cliente.buscar_procesos(
-                        anio=anio,
-                        entidad=entidad,
-                        descripcion=termino,
-                        objeto=objeto,
-                        estado="Convocatoria",
-                        solo_convocatoria=True,
-                    )
-                    print(f"[DIAGNOSTICO] objeto={objeto} termino='{termino}' resultados={len(parciales)}")
-                    for p in parciales:
-                        desc = p.get("descripcion", "")
-                        if not es_mantenimiento_vial(desc):
-                            continue
-                        codigo = p["codigo_procedimiento"]
-                        if not codigo:
-                            continue
-                        p["objeto"] = objeto
-                        if codigo not in resultados_unicos:
-                            resultados_unicos[codigo] = p
-                except Exception as e:
-                    print(f"Advertencia en objeto='{objeto}', termino='{termino}': {e}")
-                time.sleep(1)
-    finally:
-        cliente.cerrar()
+    for objeto in OBJETOS_VIA:
+        for termino in TERMINOS_BUSQUEDA_VIA:
+            try:
+                parciales = await cliente.buscar_procesos(
+                    anio=None,
+                    entidad="",
+                    descripcion=termino,
+                    objeto=objeto,
+                    estado="Convocatoria",
+                    solo_convocatoria=True,
+                )
+                print(f"[DIAGNOSTICO] objeto={objeto} termino='{termino}' resultados={len(parciales)}")
+                for p in parciales:
+                    desc = p.get("descripcion", "")
+                    if not es_mantenimiento_vial(desc):
+                        continue
+                    codigo = p["codigo_procedimiento"]
+                    if not codigo:
+                        continue
+                    p["objeto"] = objeto
+                    if codigo not in resultados_unicos:
+                        resultados_unicos[codigo] = p
+            except Exception as e:
+                print(f"Advertencia en objeto='{objeto}', termino='{termino}': {e}")
+            await asyncio.sleep(1)
 
     procesos = list(resultados_unicos.values())
     resumen = {
@@ -202,11 +186,7 @@ def sincronizar_seace(anio=None, entidad="", descargar_documentos=True):
     for p in procesos:
         codigo = p["codigo_procedimiento"]
         objeto_proceso = p.get("objeto", "Servicio")
-        cronograma = []
-        try:
-            cronograma = cliente.obtener_cronograma(codigo)
-        except Exception as e:
-            print(f"Error cronograma {codigo}: {e}")
+        cronograma = await cliente.obtener_cronograma(codigo)
         vigente = determinar_etapa_vigente(cronograma) if cronograma else None
         etapa_actual = vigente["etapa"] if vigente else ""
         etapa_abierta = bool(vigente)
@@ -236,17 +216,12 @@ def sincronizar_seace(anio=None, entidad="", descargar_documentos=True):
                 "vigente": item.get("vigente", False),
             }, on_conflict="codigo_procedimiento,etapa").execute()
 
-        docs = []
-        try:
-            docs = cliente.obtener_documentos(codigo)
-        except Exception as e:
-            print(f"Error docs {codigo}: {e}")
-
+        docs = await cliente.obtener_documentos(codigo)
         for doc in docs:
             descargado = False
             ruta_local = ""
             storage_path = ""
-            if descargar_documentos and doc["url_documento"].lower().split("?")[0].endswith(".pdf"):
+            if doc["url_documento"].lower().split("?")[0].endswith(".pdf"):
                 nombre_seguro = _nombre_archivo_seguro(codigo, doc["nombre_archivo"])
                 ruta = CARPETA_DESCARGAS / nombre_seguro
                 if descargar_pdf_con_reintentos(doc["url_documento"], ruta):
@@ -268,8 +243,11 @@ def sincronizar_seace(anio=None, entidad="", descargar_documentos=True):
 
     return resumen
 
+def sincronizar_seace():
+    sb = obtener_supabase()
+    cliente = SeaceClient()
+    return asyncio.run(_sincronizar_async(sb, cliente))
 
 if __name__ == "__main__":
     resultado = sincronizar_seace()
     print("Sincronizacion finalizada:", resultado)
-    Ajusta seace_sync para Playwringht

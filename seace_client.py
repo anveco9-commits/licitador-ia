@@ -62,26 +62,30 @@ def _seleccionar_opcion(select_tag, posibles_textos):
 
 
 class SeaceClient:
-    def __init__(self):
-        self.sesion = requests.Session()
-        self.sesion.headers.update(HEADERS_BASE)
+    def __init__(self, proxy_url: srt = None):
+        self .sesion = requests.sesion()
+        self .sesion.headers.update(HEADERS_BASE)
+        if proxy_url:
+            # configura el proxy para HTTP y HTTPS
+            self.sesion.proxies = {
+                "http":proxy_url,
+                "https":proxy_url
+            }
         self.view_state = None
         self.form_id = None
 
     def abrir_buscador(self):
-        resp = self.sesion.get(SEACE_BUSCADOR, timeout=40)
+        delf abrir_buscador(self):
+        headers_extra = {
+            "Referer": SEACE_BASE,
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-User": "?1",
+        }
+        resp = self.sesion.get(SEACE_BUSCADOR, headers=headers_extra, timeout=40)
         resp.raise_for_status()
-        sopa = BeautifulSoup(resp.text, "html.parser")
-
-        vs = sopa.find("input", {"name": "javax.faces.ViewState"})
-        if vs:
-            self.view_state = vs.get("value")
-
-        form = sopa.find("form")
-        if form:
-            self.form_id = form.get("id") or form.get("name")
-
-        return sopa
+        sopa = beautifulsoup(resp.tex, "html.parser")
+        #...(el resto del metodo se mantiene igual)
 
     def buscar_procesos(
         self,

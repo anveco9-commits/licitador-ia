@@ -2,7 +2,6 @@ name: Sincronizacion automatica SEACE 3.0
 
 on:
   schedule:
-    # Se ejecuta automáticamente cada 6 horas (hora UTC)
     - cron: "0 */6 * * *"
   workflow_dispatch:
 
@@ -22,6 +21,27 @@ jobs:
       - name: Instalar dependencias necesarias
         run: |
           pip install requests beautifulsoup4 supabase
+          pip install git+https://github.com/pipaacebedo/seace-mcp.git
+
+      - name: Validar secretos de Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          u = os.environ.get("SUPABASE_URL", "").strip().strip('"').strip("'").rstrip("/")
+          k = os.environ.get("SUPABASE_KEY", "").strip().strip('"').strip("'")
+          print(f"Longitud SUPABASE_URL: {len(u)}")
+          print(f"Prefijo SUPABASE_URL: {u[:8] if u else 'VACIO'}")
+          if not u.startswith("https://") or ".supabase.co" not in u:
+              print("ERROR: SUPABASE_URL no es una URL valida de Supabase.")
+              sys.exit(1)
+          if len(k) < 20:
+              print("ERROR: SUPABASE_KEY esta vacia o incompleta.")
+              sys.exit(1)
+          print("Validacion de secretos correcta.")
+          PY
 
       - name: Ejecutar sincronizacion SEACE 3.0
         env:

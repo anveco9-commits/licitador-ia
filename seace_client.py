@@ -1,4 +1,5 @@
 # seace_client.py
+import asyncio
 import re
 import time
 import unicodedata
@@ -7,7 +8,7 @@ from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
-from playwright.sync_api import sync_playwright
+from playwright.async_api import async_playwright
 
 SEACE_BASE = "https://prod2.seace.gob.pe"
 SEACE_BUSCADOR = f"{SEACE_BASE}/seacebus-uiwd-pub/buscadorPublico/buscadorPublico.xhtml"
@@ -25,12 +26,10 @@ TERMINOS_BUSQUEDA_VIA = [
     "mano de obra carreteras",
 ]
 
-
 def _limpiar_texto(valor: str) -> str:
     if not valor:
         return ""
     return re.sub(r"\s+", " ", valor).strip()
-
 
 def _normalizar_texto(valor: str) -> str:
     if not valor:
@@ -38,7 +37,6 @@ def _normalizar_texto(valor: str) -> str:
     texto = unicodedata.normalize("NFKD", valor)
     texto = "".join(c for c in texto if not unicodedata.combining(c))
     return re.sub(r"\s+", " ", texto).strip().lower()
-
 
 def _parsear_fecha_seace(texto: str):
     texto = _limpiar_texto(texto)
@@ -50,7 +48,6 @@ def _parsear_fecha_seace(texto: str):
         except ValueError:
             continue
     return None
-
 
 def es_mantenimiento_vial(descripcion: str) -> bool:
     if not descripcion:
@@ -69,29 +66,24 @@ def es_mantenimiento_vial(descripcion: str) -> bool:
         t in texto for t in terminos_accion
     )
 
-
 class SeaceClient:
-    def __init__(self, headless: bool = True):
-        self.headless = headless
+    def __init__(self):
         self.playwright = None
         self.browser = None
         self.page = None
 
-    def _iniciar_navegador(self):
-        if self.browser is None:
-            self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=self.headless)
-            self.page = self.browser.new_page()
+    async def _iniciar_navegador(self):
+        self.playwright = await async_playwright().start()
+        self.browser = await self.playwright.chromium.launch(headless=True)
+        self.page = await self.browser.new_page()
 
-    def _cerrar_navegador(self):
+    async def _cerrar_navegador(self):
         if self.browser:
-            self.browser.close()
-            self.browser = None
+            await self.browser.close()
         if self.playwright:
-            self.playwright.stop()
-            self.playwright = None
+            await self.playwright.stop()
 
-    def buscar_procesos(
+    async def buscar_procesos(
         self,
         anio: str = None,
         entidad: str = "",
@@ -100,61 +92,63 @@ class SeaceClient:
         estado: str = "Convocatoria",
         solo_convocatoria: bool = True,
     ):
-        self._iniciar_navegador()
+        await self._iniciar_navegador()
         anio = anio or str(datetime.now(TZ_PERU).year)
 
         try:
-            self.page.goto(SEACE_BUSCADOR, timeout=60000)
-            self.page.wait_for_load_state("networkidle", timeout=60000)
+            await self.page.goto(SEACE_BUSCADOR, timeout=60000)
+            await self.page.wait_for_load_state("networkidle", timeout=60000)
 
             # Seleccionar version Seace 3
             try:
-                self.page.select_option("select[id*='version']", label="Seace 3")
+                await self.page.select_option("select[id*='version']", label="Seace 3")
             except Exception:
                 pass
 
             # Seleccionar anio
             try:
-                self.page.select_option(f"select[id*='anio']", label=anio)
+                await self.page.select_option("select[id*='anio']", label=anio)
             except Exception:
                 pass
 
             # Seleccionar objeto
             try:
-                self.page.select_option("select[id*='objeto']", label=objeto)
+                await self.page.select_option("select[id*='objeto']", label=objeto)
             except Exception:
                 pass
 
             # Seleccionar estado
             if estado:
                 try:
-                    self.page.select_option("select[id*='estado']", label=estado)
+                    await self.page.select_option("select[id*='estado']", label=estado)
                 except Exception:
                     pass
 
             # Llenar entidad si se indica
             if entidad:
                 try:
-                    self.page.fill("input[id*='entidad']", entidad)
+                    await self.page.fill("input[id*='entidad']", entidad)
                 except Exception:
                     pass
 
             # Llenar descripcion
             try:
-                self.page.fill("input[id*='descripcion']", descripcion)
+                await self.page.fill("input[id*='descripcion']", descripcion)
             except Exception:
                 pass
 
             # Hacer clic en Buscar
-            self.page.get_by_role("button", name=re.compile("Buscar", re.I)).click()
-            self.page.wait_for_load_state("networkidle", timeout=60000)
-            time.sleep(2)
+            await self.page.get_by_role("button", name=re.compile("Buscar", re.I)).click()
+            await self.page.wait_for_load_state("networkidle", timeout=60000)
+            await asyncio.sleep(2)
 
-            html = self.page.content()
+            html = await self.page.content()
             return self._parsear_tabla_resultados(html, solo_convocatoria=solo_convocatoria)
         except Exception as e:
             print(f"Error en Playwright buscar_procesos: {e}")
             return []
+        finally:
+            await self._cerrar_navegador()
 
     def _parsear_tabla_resultados(self, html: str, solo_convocatoria: bool = True):
         sopa = BeautifulSoup(html, "html.parser")
@@ -210,15 +204,13 @@ class SeaceClient:
                 )
         return resultados
 
-    def obtener_cronograma(self, codigo_procedimiento: str):
+    async def obtener_cronograma(self, codigo_procedimiento: str):
         if self.page is None:
             return []
         try:
-            self.page.goto(SEACE_BUSCADOR, timeout=60000)
-            self.page.wait_for_load_state("networkidle", timeout=60000)
-            # Aqui se asume que el codigo ya esta en la ficha; se requiere navegar a la ficha
-            # Por simplicidad, se busca en el HTML actual (debe ajustarse segun la ficha real)
-            html = self.page.content()
+            await self.page.goto(SEACE_BUSCADOR, timeout=60000)
+            await self.page.wait_for_load_state("networkidle", timeout=60000)
+            html = await self.page.content()
             return self._parsear_cronograma(html)
         except Exception as e:
             print(f"Error obteniendo cronograma: {e}")
@@ -258,11 +250,11 @@ class SeaceClient:
                 )
         return cronograma
 
-    def obtener_documentos(self, codigo_procedimiento: str):
+    async def obtener_documentos(self, codigo_procedimiento: str):
         if self.page is None:
             return []
         try:
-            html = self.page.content()
+            html = await self.page.content()
             sopa = BeautifulSoup(html, "html.parser")
             docs = []
             for a in sopa.find_all("a", href=True):
@@ -278,10 +270,6 @@ class SeaceClient:
             print(f"Error obteniendo documentos: {e}")
             return []
 
-    def cerrar(self):
-        self._cerrar_navegador()
-
-
 def determinar_etapa_vigente(cronograma: list):
     ahora = datetime.now(TZ_PERU).replace(tzinfo=None)
     vigente = None
@@ -294,4 +282,3 @@ def determinar_etapa_vigente(cronograma: list):
         else:
             item["vigente"] = False
     return vigente
-    Reemplaza seace_client por Playwright

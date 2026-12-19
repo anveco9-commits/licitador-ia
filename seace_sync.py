@@ -1,8 +1,8 @@
 # seace_sync.py
 import os
-import random
 import re
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -16,12 +16,65 @@ BUCKET_DOCUMENTOS = "documentos-seace"
 TIMEOUT_DESCARGA = 60
 REINTENTOS_DESCARGA = 3
 
-FUENTES_PROXIES = [
-    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
-    "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
-    "https://raw.githubusercontent.com/clarketm/proxy-list/master/proxy-list-raw.txt",
-    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=10000&country=all&ssl=all&anonymity=all",
+OBJETOS_VIA = ["Servicio", "Obra"]
+
+TERMINOS_BUSQUEDA_VIA = [
+    "mantenimiento rutinario",
+    "mantenimiento periodico",
+    "mantenimiento caminos",
+    "mantenimiento carreteras",
+    "conservacion vial",
+    "mano de obra caminos",
+    "mano de obra carreteras",
 ]
+
+
+def _normalizar_texto(valor: str) -> str:
+    if not valor:
+        return ""
+    texto = unicodedata.normalize("NFKD", valor)
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", texto).strip().lower()
+
+
+def es_mantenimiento_vial(descripcion: str) -> bool:
+    """
+    Valida que la descripcion corresponda a mantenimiento rutinario/periodico
+    de caminos o carreteras (pavimentadas o no) o mano de obra para dichos servicios.
+    Si la descripcion viene vacia, no descarta el registro.
+    """
+    if not descripcion:
+        return True
+
+    texto = _normalizar_texto(descripcion)
+
+    terminos_viales = (
+        "camino",
+        "carretera",
+        "vial",
+        "vias",
+        "trocha",
+        "paviment",
+        "asfalt",
+        "afirmad",
+        "transitable",
+        "rodadura",
+    )
+    terminos_accion = (
+        "mantenimiento",
+        "conservacion",
+        "rutinario",
+        "periodico",
+        "rehabilitacion",
+        "mejoramiento",
+        "mano de obra",
+        "administracion directa",
+        "servicio de conservacion",
+    )
+
+    return any(t in texto for t in terminos_viales) and any(
+        t in texto for t in terminos_accion
+    )
 
 
 def _obtener_credenciales_supabase():
@@ -31,6 +84,7 @@ def _obtener_credenciales_supabase():
     if not url or not key:
         try:
             import streamlit as st
+
             url = url or str(st.secrets.get("SUPABASE_URL", "")).strip().strip('"').strip("'").rstrip("/")
             key = key or str(st.secrets.get("SUPABASE_KEY", "")).strip().strip('"').strip("'")
         except Exception:
@@ -62,57 +116,7 @@ def _nombre_archivo_seguro(codigo: str, nombre_original: str) -> str:
     return f"{codigo}_{base}"[:180]
 
 
-def obtener_lista_proxies():
-    proxies = set()
-    patron = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}$")
-
-    for url in FUENTES_PROXIES:
-        try:
-            resp = requests.get(url, timeout=15)
-            if resp.status_code != 200:
-                continue
-            for linea in resp.text.splitlines():
-                linea = linea.strip()
-                if patron.match(linea):
-                    proxies.add(f"http://{linea}")
-        except Exception:
-            continue
-
-    lista = list(proxies)
-    random.shuffle(lista)
-    return lista
-
-
-def obtener_cliente_con_proxy(max_intentos: int = 20):
-    proxy_fijo = os.environ.get("SEACE_PROXY_URL", "").strip()
-    if proxy_fijo:
-        try:
-            cliente = SeaceClient(proxy_url=proxy_fijo)
-            cliente.abrir_buscador()
-            print("Usando proxy fijo configurado en SEACE_PROXY_URL.")
-            return cliente, proxy_fijo
-        except Exception as e:
-            print(f"Proxy fijo fallo: {e}. Se intentara con lista gratuita.")
-
-    proxies = obtener_lista_proxies()
-    print(f"Proxies gratuitos cargados: {len(proxies)}")
-
-    for idx, proxy_url in enumerate(proxies[:max_intentos], start=1):
-        try:
-            cliente = SeaceClient(proxy_url=proxy_url)
-            cliente.abrir_buscador()
-            print(f"Proxy funcional #{idx}: {proxy_url}")
-            return cliente, proxy_url
-        except Exception:
-            continue
-
-    print("No se encontro proxy funcional en la lista. Intentando conexion directa...")
-    cliente_directo = SeaceClient()
-    cliente_directo.abrir_buscador()
-    return cliente_directo, None
-
-
-def descargar_pdf_con_reintentos(url: str, ruta_destino: Path, proxy_url: str = None) -> bool:
+def descargar_pdf_con_reintentos(url: str, ruta_destino: Path) -> bool:
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -121,16 +125,10 @@ def descargar_pdf_con_reintentos(url: str, ruta_destino: Path, proxy_url: str = 
         ),
         "Accept": "application/pdf,application/octet-stream,*/*",
     }
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
 
     for intento in range(1, REINTENTOS_DESCARGA + 1):
         try:
-            resp = requests.get(
-                url,
-                headers=headers,
-                proxies=proxies,
-                timeout=TIMEOUT_DESCARGA,
-            )
+            resp = requests.get(url, headers=headers, timeout=TIMEOUT_DESCARGA)
             if resp.status_code == 200 and resp.content.startswith(b"%PDF"):
                 ruta_destino.parent.mkdir(parents=True, exist_ok=True)
                 ruta_destino.write_bytes(resp.content)
@@ -199,7 +197,9 @@ def _guardar_documento_sin_duplicar(
         sb.table("documentos_seace").insert(payload).execute()
 
 
-def _registrar_alerta_sin_duplicar(sb, codigo: str, etapa: str, fecha_fin_iso: str, mensaje: str):
+def _registrar_alerta_sin_duplicar(
+    sb, codigo: str, etapa: str, fecha_fin_iso: str, mensaje: str
+):
     existentes = (
         sb.table("alertas_proveedor")
         .select("id")
@@ -236,24 +236,45 @@ def sincronizar_seace(
     entidades del pais.
     """
     sb = obtener_supabase()
-    cliente, proxy_actual = obtener_cliente_con_proxy()
+    cliente = SeaceClient()
 
-    procesos = []
-    for intento in range(1, 4):
-        try:
-            procesos = cliente.buscar_mantenimiento_vial(
-                anio=anio,
-                entidad=entidad,
-                estado="Convocatoria",
-                pausa_entre_consultas=1.0,
-            )
-            break
-        except Exception as e:
-            print(f"Error en busqueda vial (intento {intento}/3): {e}")
-            if intento < 3:
-                cliente, proxy_actual = obtener_cliente_con_proxy()
-            else:
-                raise
+    resultados_unicos = {}
+
+    for objeto in OBJETOS_VIA:
+        for termino in TERMINOS_BUSQUEDA_VIA:
+            try:
+                parciales = cliente.buscar_procesos(
+                    anio=anio,
+                    entidad=entidad,
+                    descripcion=termino,
+                    objeto=objeto,
+                    estado="Convocatoria",
+                    solo_convocatoria=True,
+                )
+                print(
+                    f"[DIAGNOSTICO] objeto={objeto} termino='{termino}' "
+                    f"resultados_parciales={len(parciales)}"
+                )
+                for p in parciales:
+                    desc = p.get("descripcion", "")
+                    if not es_mantenimiento_vial(desc):
+                        continue
+
+                    codigo = p["codigo_procedimiento"]
+                    if not codigo:
+                        continue
+
+                    p["objeto"] = objeto
+                    p["termino_busqueda"] = termino
+
+                    if codigo not in resultados_unicos:
+                        resultados_unicos[codigo] = p
+            except Exception as e:
+                print(f"Advertencia en objeto='{objeto}', termino='{termino}': {e}")
+
+            time.sleep(1)
+
+    procesos = list(resultados_unicos.values())
 
     resumen = {
         "encontrados": len(procesos),
@@ -267,16 +288,12 @@ def sincronizar_seace(
         codigo = p["codigo_procedimiento"]
         objeto_proceso = p.get("objeto", "Servicio")
 
-        html_detalle = ""
-        if p.get("url_proceso"):
-            try:
-                r = cliente.sesion.get(p["url_proceso"], timeout=45)
-                if r.status_code == 200:
-                    html_detalle = r.text
-            except Exception:
-                html_detalle = ""
+        try:
+            cronograma = cliente.obtener_cronograma(codigo)
+        except Exception as e:
+            print(f"Error obteniendo cronograma para {codigo}: {e}")
+            cronograma = []
 
-        cronograma = cliente.obtener_cronograma(html_detalle) if html_detalle else []
         vigente = determinar_etapa_vigente(cronograma) if cronograma else None
         etapa_actual = vigente["etapa"] if vigente else ""
         etapa_abierta = bool(vigente)
@@ -312,7 +329,12 @@ def sincronizar_seace(
                 on_conflict="codigo_procedimiento,etapa",
             ).execute()
 
-        docs = cliente.obtener_documentos(html_detalle) if html_detalle else []
+        try:
+            docs = cliente.obtener_documentos(codigo)
+        except Exception as e:
+            print(f"Error obteniendo documentos para {codigo}: {e}")
+            docs = []
+
         for doc in docs:
             descargado = False
             ruta_local = ""
@@ -321,7 +343,7 @@ def sincronizar_seace(
             if descargar_documentos and doc["url_documento"].lower().split("?")[0].endswith(".pdf"):
                 nombre_seguro = _nombre_archivo_seguro(codigo, doc["nombre_archivo"])
                 ruta = CARPETA_DESCARGAS / nombre_seguro
-                if descargar_pdf_con_reintentos(doc["url_documento"], ruta, proxy_url=proxy_actual):
+                if descargar_pdf_con_reintentos(doc["url_documento"], ruta):
                     descargado = True
                     ruta_local = str(ruta)
                     resumen["documentos_descargados"] += 1

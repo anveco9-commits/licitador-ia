@@ -1,5 +1,7 @@
 # seace_client.py
 import re
+import time
+import unicodedata
 from datetime import datetime
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
@@ -21,11 +23,34 @@ HEADERS_BASE = {
     "Accept-Language": "es-PE,es;q=0.9,en;q=0.8",
 }
 
+# Objetos donde puede aparecer el mantenimiento vial y la mano de obra
+OBJETOS_VIA = ["Servicio", "Obra"]
+
+# Términos de búsqueda para cubrir rutinario, periódico, caminos,
+# carreteras, conservación vial y mano de obra
+TERMINOS_BUSQUEDA_VIA = [
+    "mantenimiento rutinario",
+    "mantenimiento periodico",
+    "mantenimiento caminos",
+    "mantenimiento carreteras",
+    "conservacion vial",
+    "mano de obra caminos",
+    "mano de obra carreteras",
+]
+
 
 def _limpiar_texto(valor: str) -> str:
     if not valor:
         return ""
     return re.sub(r"\s+", " ", valor).strip()
+
+
+def _normalizar_texto(valor: str) -> str:
+    if not valor:
+        return ""
+    texto = unicodedata.normalize("NFKD", valor)
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", texto).strip().lower()
 
 
 def _parsear_fecha_seace(texto: str):
@@ -54,28 +79,67 @@ def _seleccionar_opcion(select_tag, posibles_textos):
     if not select_tag:
         return None
     for opt in select_tag.find_all("option"):
-        texto = _limpiar_texto(opt.get_text()).lower()
+        texto = _normalizar_texto(opt.get_text())
         valor = (opt.get("value") or "").strip()
         if any(p in texto for p in posibles_textos) and valor:
             return valor
     return None
 
 
+def es_mantenimiento_vial(descripcion: str) -> bool:
+    """
+    Valida que la descripción corresponda a mantenimiento de caminos/carreteras
+    (pavimentadas o no) o mano de obra para dichos servicios.
+    Si la descripción viene vacía, no descarta el registro para no perder coincidencias.
+    """
+    if not descripcion:
+        return True
+
+    texto = _normalizar_texto(descripcion)
+
+    terminos_viales = (
+        "camino",
+        "carretera",
+        "vial",
+        "vias",
+        "trocha",
+        "paviment",
+        "asfalt",
+        "afirmad",
+        "transitable",
+        "rodadura",
+    )
+    terminos_accion = (
+        "mantenimiento",
+        "conservacion",
+        "rutinario",
+        "periodico",
+        "rehabilitacion",
+        "mejoramiento",
+        "mano de obra",
+        "administracion directa",
+        "servicio de conservacion",
+    )
+
+    tiene_vial = any(t in texto for t in terminos_viales)
+    tiene_accion = any(t in texto for t in terminos_accion)
+    return tiene_vial and tiene_accion
+
+
 class SeaceClient:
-    def __init__(self, proxy_url: srt = None):
-        self .sesion = requests.sesion()
-        self .sesion.headers.update(HEADERS_BASE)
+    def __init__(self, proxy_url: str = None):
+        self.sesion = requests.Session()
+        self.sesion.headers.update(HEADERS_BASE)
+        self.proxy_url = proxy_url
         if proxy_url:
-            # configura el proxy para HTTP y HTTPS
             self.sesion.proxies = {
-                "http":proxy_url,
-                "https":proxy_url
+                "http": proxy_url,
+                "https": proxy_url,
             }
         self.view_state = None
         self.form_id = None
 
     def abrir_buscador(self):
-        delf abrir_buscador(self):
         headers_extra = {
             "Referer": SEACE_BASE,
             "Sec-Fetch-Mode": "navigate",
@@ -84,14 +148,23 @@ class SeaceClient:
         }
         resp = self.sesion.get(SEACE_BUSCADOR, headers=headers_extra, timeout=40)
         resp.raise_for_status()
-        sopa = beautifulsoup(resp.tex, "html.parser")
-        #...(el resto del metodo se mantiene igual)
+        sopa = BeautifulSoup(resp.text, "html.parser")
+
+        vs = sopa.find("input", {"name": "javax.faces.ViewState"})
+        if vs:
+            self.view_state = vs.get("value")
+
+        form = sopa.find("form")
+        if form:
+            self.form_id = form.get("id") or form.get("name")
+
+        return sopa
 
     def buscar_procesos(
         self,
         anio: str = None,
         entidad: str = "",
-        descripcion: str = "mantenimiento rutinario caminos",
+        descripcion: str = "mantenimiento",
         objeto: str = "Servicio",
         estado: str = "Convocatoria",
         solo_convocatoria: bool = True,
@@ -114,22 +187,22 @@ class SeaceClient:
                 continue
             sid = (select.get("id") or "").lower()
             if "version" in sid or "seace" in sid:
-                val = _seleccionar_opcion(select, ["seace 3", "seace3", "versión 3", "version 3"])
+                val = _seleccionar_opcion(select, ["seace 3", "seace3", "version 3"])
                 if val:
                     datos_post[name] = val
                     continue
-            if "anio" in sid or "año" in sid:
+            if "anio" in sid or "ano" in sid:
                 val = _seleccionar_opcion(select, [anio])
                 if val:
                     datos_post[name] = val
                     continue
             if "objeto" in sid:
-                val = _seleccionar_opcion(select, [objeto.lower()])
+                val = _seleccionar_opcion(select, [_normalizar_texto(objeto)])
                 if val:
                     datos_post[name] = val
                     continue
             if "estado" in sid and estado:
-                val = _seleccionar_opcion(select, [estado.lower()])
+                val = _seleccionar_opcion(select, [_normalizar_texto(estado)])
                 if val:
                     datos_post[name] = val
                     continue
@@ -154,7 +227,7 @@ class SeaceClient:
 
         boton_buscar = None
         for btn in sopa.find_all(["button", "input"]):
-            texto = _limpiar_texto(btn.get_text() or btn.get("value") or "").lower()
+            texto = _normalizar_texto(btn.get_text() or btn.get("value") or "")
             bid = (btn.get("id") or "").lower()
             if "buscar" in texto or "buscar" in bid or "consultar" in texto:
                 boton_buscar = btn
@@ -178,15 +251,61 @@ class SeaceClient:
         resp.raise_for_status()
         return self._parsear_tabla_resultados(resp.text, solo_convocatoria=solo_convocatoria)
 
+    def buscar_mantenimiento_vial(
+        self,
+        anio: str = None,
+        entidad: str = "",
+        estado: str = "Convocatoria",
+        pausa_entre_consultas: float = 1.0,
+    ):
+        """
+        Ejecuta búsquedas combinadas (Servicio y Obra) con todos los términos
+        viales y de mano de obra, deduplicando por código de procedimiento
+        y filtrando por pertinencia vial.
+        """
+        resultados_unicos = {}
+
+        for objeto in OBJETOS_VIA:
+            for termino in TERMINOS_BUSQUEDA_VIA:
+                try:
+                    parciales = self.buscar_procesos(
+                        anio=anio,
+                        entidad=entidad,
+                        descripcion=termino,
+                        objeto=objeto,
+                        estado=estado,
+                        solo_convocatoria=True,
+                    )
+                    for p in parciales:
+                        desc = p.get("descripcion", "")
+                        if not es_mantenimiento_vial(desc):
+                            continue
+
+                        codigo = p["codigo_procedimiento"]
+                        p["objeto"] = objeto
+                        p["termino_busqueda"] = termino
+
+                        if codigo not in resultados_unicos:
+                            resultados_unicos[codigo] = p
+                except Exception as e:
+                    print(f"Advertencia en objeto='{objeto}', termino='{termino}': {e}")
+
+                time.sleep(pausa_entre_consultas)
+
+        return list(resultados_unicos.values())
+
     def _parsear_tabla_resultados(self, html: str, solo_convocatoria: bool = True):
         sopa = BeautifulSoup(html, "html.parser")
         resultados = []
 
         for tabla in sopa.find_all("table"):
-            encabezados = [_limpiar_texto(th.get_text()).lower() for th in tabla.find_all("th")]
+            encabezados = [_normalizar_texto(th.get_text()) for th in tabla.find_all("th")]
             if not encabezados:
                 continue
-            if not any("procedimiento" in h or "entidad" in h or "descrip" in h for h in encabezados):
+            if not any(
+                ("procedimiento" in h or "entidad" in h or "descrip" in h or "objeto" in h)
+                for h in encabezados
+            ):
                 continue
 
             for fila in tabla.find_all("tr"):
@@ -206,11 +325,24 @@ class SeaceClient:
                 if not codigo:
                     continue
 
+                entidad_fila = ""
+                descripcion_fila = ""
                 estado_fila = ""
+
                 for idx, h in enumerate(encabezados):
-                    if idx < len(textos) and "estado" in h:
+                    if idx >= len(textos):
+                        continue
+                    if "entidad" in h or "contratante" in h:
+                        entidad_fila = textos[idx]
+                    elif "descrip" in h or "objeto" in h:
+                        descripcion_fila = textos[idx]
+                    elif "estado" in h:
                         estado_fila = textos[idx]
-                        break
+
+                if not entidad_fila and len(textos) > 1:
+                    entidad_fila = textos[1]
+                if not descripcion_fila and len(textos) > 2:
+                    descripcion_fila = textos[2]
 
                 if solo_convocatoria and estado_fila and "convocatoria" not in estado_fila.lower():
                     continue
@@ -225,8 +357,8 @@ class SeaceClient:
                 resultados.append(
                     {
                         "codigo_procedimiento": codigo,
-                        "entidad": textos[1] if len(textos) > 1 else "",
-                        "descripcion": textos[2] if len(textos) > 2 else "",
+                        "entidad": entidad_fila,
+                        "descripcion": descripcion_fila,
                         "estado": estado_fila or "Convocatoria",
                         "url_proceso": url_proceso,
                     }
@@ -237,7 +369,7 @@ class SeaceClient:
         sopa = BeautifulSoup(html_detalle, "html.parser")
         cronograma = []
         for tabla in sopa.find_all("table"):
-            encabezados = [_limpiar_texto(th.get_text()).lower() for th in tabla.find_all("th")]
+            encabezados = [_normalizar_texto(th.get_text()) for th in tabla.find_all("th")]
             if not any("etapa" in h for h in encabezados):
                 continue
             if not any("fecha" in h for h in encabezados):
@@ -269,11 +401,13 @@ class SeaceClient:
         for a in sopa.find_all("a", href=True):
             texto = _limpiar_texto(a.get_text())
             href = urljoin(SEACE_BASE, a["href"])
-            tl = texto.lower()
-            if any(k in tl for k in ["base", "tdr", "término", "termino", "anexo", "pdf"]):
+            tl = _normalizar_texto(texto)
+            if any(k in tl for k in ["base", "tdr", "termino", "anexo", "pdf"]):
                 if "javascript" in href.lower():
                     continue
-                docs.append({"nombre_archivo": texto or "documento.pdf", "url_documento": href})
+                docs.append(
+                    {"nombre_archivo": texto or "documento.pdf", "url_documento": href}
+                )
         return docs
 
 

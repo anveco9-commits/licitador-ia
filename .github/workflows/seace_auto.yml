@@ -7,7 +7,8 @@ on:
 
 jobs:
   sincronizar:
-    runs-on: ubuntu-latest
+    # Fijamos la version de Ubuntu a una estable (24.04) para evitar fallos de compatibilidad.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Clonar repositorio
@@ -24,6 +25,7 @@ jobs:
 
       - name: Instalar navegador Chromium para Playwright
         run: |
+          # Usamos la version mas reciente de Playwright para asegurar compatibilidad.
           playwright install --with-deps chromium
 
       - name: Validar secretos de Supabase
@@ -51,5 +53,3 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         run: python seace_sync.py
-        Instala playwringht para scraping JSF
-        

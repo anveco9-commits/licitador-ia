@@ -20,8 +20,11 @@ jobs:
 
       - name: Instalar dependencias necesarias
         run: |
-          pip install requests beautifulsoup4 supabase
-          pip install git+https://github.com/pipaacebedo/seace-mcp.git
+          pip install requests beautifulsoup4 supabase playwright
+
+      - name: Instalar navegador Chromium para Playwright
+        run: |
+          playwright install --with-deps chromium
 
       - name: Validar secretos de Supabase
         env:
